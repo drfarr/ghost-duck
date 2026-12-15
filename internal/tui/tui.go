@@ -15,7 +15,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/drfarr/ghost-duck/internal/art"
 	"github.com/drfarr/ghost-duck/internal/proto"
 )
 
@@ -30,7 +29,11 @@ const (
 	typingIdle   = 2 * time.Second
 	writeTimeout = 5 * time.Second
 	frameEvery   = 120 * time.Millisecond
-	maxDuck      = 36 // widest the mascot gets, in cells
+
+	// While waiting, the duck stops every quackEvery frames to quack for
+	// quackFor frames (at frameEvery, about every 3s for 1.2s).
+	quackEvery = 24
+	quackFor   = 10
 
 	// Ghost messages: solid for the first half of their life, then fade,
 	// then dissolve over the last stretch.
@@ -77,11 +80,18 @@ const (
 )
 
 var (
-	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(duckHex))
-	dimStyle   = lipgloss.NewStyle().Faint(true)
-	sysStyle   = lipgloss.NewStyle().Faint(true).Italic(true)
-	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
-	inputBox   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8")).Padding(0, 1)
+	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(duckHex))
+	dimStyle    = lipgloss.NewStyle().Faint(true)
+	sysStyle    = lipgloss.NewStyle().Faint(true).Italic(true)
+	warnStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
+	bubbleStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color(duckHex)).Foreground(lipgloss.Color(duckHex)).
+			Bold(true).Width(13).Padding(0, 1).Align(lipgloss.Center)
+	bubbleW = lipgloss.Width(bubbleStyle.Render("quack"))
+
+	quacks = []string{"quack!", "quack quack", "QUACK!", "quack?"}
+
+	inputBox = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8")).Padding(0, 1)
 
 	// Ghost message text fades from readable towards the background.
 	textFrom = lipgloss.AdaptiveColor{Light: "#1a1a1a", Dark: "#e8e8e8"}
@@ -202,9 +212,8 @@ func (m *Model) hasGhosts() bool {
 
 func (m *Model) animate() {
 	m.frame++
-	if m.state == stateWaiting {
-		w, _ := m.duckSize()
-		room := max(m.width-w, 0)
+	if m.state == stateWaiting && !m.quacking() {
+		room := max(m.width-m.groupWidth(), 0)
 		m.duckX += m.duckDir
 		if m.duckX >= room {
 			m.duckX, m.duckDir = room, -1
@@ -424,10 +433,40 @@ func dissolve(id uint32, s string, p float64) string {
 	return string(rs)
 }
 
-func (m *Model) duckSize() (int, int) {
-	// room for the duck, one hop row and a two-line caption
-	return art.Size(m.width, m.vp.Height-3, maxDuck)
+// The duck, facing right and left. The beak (> or <) on the second row is
+// drawn in orange; that row is where the speech bubble's tail points.
+var (
+	duckRight = []string{
+		"    __  ",
+		"___( o)>",
+		"\\ <_. ) ",
+		" `---'  ",
+	}
+	duckLeft = []string{
+		"  __    ",
+		"<(o )___",
+		" ( ._> /",
+		"  `---' ",
+	}
+	duckW = len(duckRight[0])
+)
+
+func duckRows(left bool) []string {
+	src, beak := duckRight, ">"
+	if left {
+		src, beak = duckLeft, "<"
+	}
+	rows := append([]string(nil), src...)
+	rows[1] = strings.Replace(rows[1], beak, titleStyle.Render(beak), 1)
+	return rows
 }
+
+// groupWidth is the duck plus the gap and its speech bubble.
+func (m *Model) groupWidth() int { return duckW + 1 + bubbleW }
+
+func (m *Model) quacking() bool { return m.frame%quackEvery < quackFor }
+
+func (m *Model) quack() string { return quacks[m.frame/quackEvery%len(quacks)] }
 
 func (m *Model) waitingView() string {
 	where := ""
@@ -438,18 +477,39 @@ func (m *Model) waitingView() string {
 	caption := dimStyle.Render(fmt.Sprintf("Looking for a stranger%s%-3s", where, dots))
 	caption = lipgloss.PlaceHorizontal(m.width, lipgloss.Center, caption)
 
-	w, _ := m.duckSize()
-	if w == 0 {
+	if m.width < m.groupWidth() || m.vp.Height < len(duckRight)+3 {
 		return lipgloss.Place(m.width, m.vp.Height, lipgloss.Left, lipgloss.Center, caption)
 	}
-	x := min(max(m.duckX, 0), max(m.width-w, 0))
+	left := m.duckDir < 0 // facing left: bubble goes on the left, by the beak
+	x := min(max(m.duckX, 0), max(m.width-m.groupWidth(), 0))
 	pad := strings.Repeat(" ", x)
-	rows := strings.Split(art.Duck(w, m.duckDir < 0), "\n")
-	for i := range rows {
-		rows[i] = pad + rows[i]
+	blank := strings.Repeat(" ", bubbleW)
+	bubble := []string{blank, blank, blank}
+	if m.quacking() {
+		bubble = strings.Split(bubbleStyle.Render(m.quack()), "\n")
+	}
+
+	rows := duckRows(left)
+	for i, r := range rows {
+		b, gap := blank, " "
+		if i < len(bubble) {
+			b = bubble[i]
+			if i == 1 && m.quacking() {
+				gap = "◂"
+				if left {
+					gap = "▸"
+				}
+				gap = titleStyle.Render(gap)
+			}
+		}
+		if left {
+			rows[i] = pad + b + gap + r
+		} else {
+			rows[i] = pad + r + gap + b
+		}
 	}
 	duck := strings.Join(rows, "\n")
-	if m.frame/2%2 == 0 { // a little waddle hop
+	if !m.quacking() && m.frame/2%2 == 0 { // a little waddle hop
 		duck = "\n" + duck
 	} else {
 		duck += "\n"

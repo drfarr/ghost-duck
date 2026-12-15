@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/drfarr/ghost-duck/internal/proto"
 )
@@ -138,11 +139,14 @@ func TestWaitingScreenShowsDuck(t *testing.T) {
 	if !strings.Contains(v, "Looking for a stranger in Europe") {
 		t.Error("waiting caption missing")
 	}
-	if !strings.ContainsAny(v, "▀▄") {
+	if !strings.Contains(v, "( o)") && !strings.Contains(v, "(o )") {
 		t.Error("duck not drawn on the waiting screen")
 	}
 	if !m.animating() {
 		t.Error("waiting screen should animate")
+	}
+	for m.quacking() {
+		m.Update(frameMsg{})
 	}
 	x := m.duckX
 	m.Update(frameMsg{})
@@ -156,8 +160,7 @@ func TestDuckTurnsAtTheEdge(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		m.Update(frameMsg{})
 	}
-	w, _ := m.duckSize()
-	if m.duckX < 0 || m.duckX > m.width-w {
+	if m.duckX < 0 || m.duckX > m.width-m.groupWidth() {
 		t.Fatalf("duck walked off screen: x=%d", m.duckX)
 	}
 }
@@ -202,5 +205,39 @@ func TestDissolveIsStableAndComplete(t *testing.T) {
 	}
 	if dissolve(7, "hello world", 0) == "" {
 		t.Fatal("undissolved text should remain")
+	}
+}
+
+func TestDuckQuacksAndStandsStill(t *testing.T) {
+	m, _ := setup(t)
+	for !m.quacking() {
+		m.Update(frameMsg{})
+	}
+	v := m.View()
+	if !strings.Contains(strings.ToLower(v), "quack") {
+		t.Fatal("no quack bubble while quacking")
+	}
+	x := m.duckX
+	m.Update(frameMsg{})
+	if m.quacking() && m.duckX != x {
+		t.Error("duck should stand still while quacking")
+	}
+	for m.quacking() {
+		m.Update(frameMsg{})
+	}
+	if strings.Contains(strings.ToLower(m.View()), "quack") {
+		t.Error("bubble should disappear between quacks")
+	}
+}
+
+func TestWaitingViewFitsWidth(t *testing.T) {
+	m, _ := setup(t)
+	for i := 0; i < 120; i++ {
+		m.Update(frameMsg{})
+		for _, l := range strings.Split(m.waitingView(), "\n") {
+			if w := lipgloss.Width(l); w > m.width {
+				t.Fatalf("frame %d: line %d cells wide, screen is %d", i, w, m.width)
+			}
+		}
 	}
 }
