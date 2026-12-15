@@ -29,10 +29,69 @@ const MaxTextLen = 1000
 
 // Msg is the single envelope used for every message in both directions.
 type Msg struct {
-	Type  string `json:"type"`
-	Text  string `json:"text,omitempty"`
-	On    bool   `json:"on,omitempty"`
-	Count int    `json:"count,omitempty"`
+	Type   string `json:"type"`
+	Text   string `json:"text,omitempty"`
+	On     bool   `json:"on,omitempty"`
+	Count  int    `json:"count,omitempty"`  // online: everyone connected
+	Here   int    `json:"here,omitempty"`   // online: people you could be matched with
+	Region string `json:"region,omitempty"` // find: matching pool to join
+}
+
+// AnyRegion matches with everyone, whatever region they picked.
+const AnyRegion = "any"
+
+// Regions are the matching pools, in display order, with human names.
+var Regions = []struct{ Code, Name string }{
+	{"any", "Anywhere"},
+	{"eu", "Europe"},
+	{"na", "North America"},
+	{"sa", "South America"},
+	{"asia", "Asia"},
+	{"africa", "Africa"},
+	{"oceania", "Oceania"},
+}
+
+var regionAliases = map[string]string{
+	"":       "any",
+	"all":    "any",
+	"world":  "any",
+	"europe": "eu",
+	"uk":     "eu",
+	"gb":     "eu",
+	"us":     "na",
+	"usa":    "na",
+	"ca":     "na",
+	"latam":  "sa",
+	"as":     "asia",
+	"af":     "africa",
+	"oc":     "oceania",
+	"au":     "oceania",
+	"nz":     "oceania",
+}
+
+// NormalizeRegion maps user input (case-insensitive, with a few aliases such
+// as "us" or "uk") to a region code. ok is false for unknown regions.
+func NormalizeRegion(s string) (code string, ok bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if a, found := regionAliases[s]; found {
+		s = a
+	}
+	for _, r := range Regions {
+		if r.Code == s {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// RegionName returns the display name for a region code.
+func RegionName(code string) string {
+	for _, r := range Regions {
+		if r.Code == code {
+			return r.Name
+		}
+	}
+	return code
 }
 
 // Clean makes untrusted text safe to print in a terminal: newlines and tabs

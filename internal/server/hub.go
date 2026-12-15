@@ -20,6 +20,7 @@ type client struct {
 	send    chan proto.Msg
 	kill    func() // drops the connection; used when the client can't keep up
 	partner *client
+	region  string
 	queued  bool
 	gone    bool
 
@@ -28,11 +29,15 @@ type client struct {
 }
 
 func newClient(kill func()) *client {
-	return &client{send: make(chan proto.Msg, sendBuffer), kill: kill, tokens: rateBurst}
+	return &client{send: make(chan proto.Msg, sendBuffer), kill: kill, tokens: rateBurst, region: proto.AnyRegion}
 }
 
 // Hub holds every connected client, the queue of people waiting for a
 // stranger, and the current pairs. All state is guarded by mu.
+//
+// The queue is a single list in arrival order. A newcomer is paired with the
+// longest-waiting person in a compatible region: the same region, or either
+// side chose "any".
 type Hub struct {
 	mu      sync.Mutex
 	clients map[*client]struct{}
@@ -74,17 +79,29 @@ func (h *Hub) handle(c *client, m proto.Msg) {
 
 	switch m.Type {
 	case proto.Find:
+		region, ok := proto.NormalizeRegion(m.Region)
+		if !ok {
+			h.deliver(c, proto.Msg{Type: proto.Error, Text: "Unknown region."})
+			return
+		}
 		h.unpair(c)
+		if region != c.region {
+			h.dequeue(c)
+			c.region = region
+			h.broadcastOnline()
+		}
 		if c.queued {
 			return
 		}
-		if len(h.queue) > 0 {
-			other := h.queue[0]
-			h.queue = h.queue[1:]
+		for i, other := range h.queue {
+			if !compatible(c.region, other.region) {
+				continue
+			}
+			h.queue = append(h.queue[:i], h.queue[i+1:]...)
 			other.queued = false
 			c.partner, other.partner = other, c
-			h.deliver(c, proto.Msg{Type: proto.Matched})
-			h.deliver(other, proto.Msg{Type: proto.Matched})
+			h.deliver(c, proto.Msg{Type: proto.Matched, Region: other.region})
+			h.deliver(other, proto.Msg{Type: proto.Matched, Region: c.region})
 			return
 		}
 		h.queue = append(h.queue, c)
@@ -159,11 +176,45 @@ func (h *Hub) deliver(c *client, m proto.Msg) {
 	}
 }
 
+func compatible(a, b string) bool {
+	return a == b || a == proto.AnyRegion || b == proto.AnyRegion
+}
+
+// broadcastOnline tells everyone how many people are connected, and how many
+// of them they could be matched with.
 func (h *Hub) broadcastOnline() {
-	n := len(h.clients)
+	total := len(h.clients)
+	per := map[string]int{}
 	for c := range h.clients {
-		h.deliver(c, proto.Msg{Type: proto.Online, Count: n})
+		per[c.region]++
 	}
+	for c := range h.clients {
+		here := total
+		if c.region != proto.AnyRegion {
+			here = per[c.region] + per[proto.AnyRegion]
+		}
+		h.deliver(c, proto.Msg{Type: proto.Online, Count: total, Here: here})
+	}
+}
+
+// Stats is a snapshot of who is connected, per region. No identities.
+type Stats struct {
+	Online  int            `json:"online"`
+	Regions map[string]int `json:"regions"`
+	Waiting map[string]int `json:"waiting"`
+}
+
+func (h *Hub) Stats() Stats {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := Stats{Online: len(h.clients), Regions: map[string]int{}, Waiting: map[string]int{}}
+	for c := range h.clients {
+		s.Regions[c.region]++
+	}
+	for _, c := range h.queue {
+		s.Waiting[c.region]++
+	}
+	return s
 }
 
 // allow is a token bucket: rateBurst messages at once, refilled at ratePerSec.

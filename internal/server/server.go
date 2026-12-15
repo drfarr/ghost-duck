@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -85,15 +86,32 @@ func writePump(ctx context.Context, conn *websocket.Conn, send <-chan proto.Msg)
 	}
 }
 
+// NewMux routes /ws to the relay, /stats to per-region counts and /healthz
+// to a liveness check.
+func NewMux(h *Hub) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/ws", h)
+	mux.HandleFunc("/stats", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(h.Stats())
+	})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintln(w, "ghost duck relay. Chat with: go install github.com/drfarr/ghost-duck@latest && ghost-duck chat")
+	})
+	return mux
+}
+
 // ListenAndServe runs the relay on addr until ctx is cancelled.
 func ListenAndServe(ctx context.Context, addr string) error {
-	mux := http.NewServeMux()
-	mux.Handle("/ws", NewHub())
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "ghost duck relay is running. Connect with: ghostduck -server ws://<host>/ws")
-	})
-
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: NewMux(NewHub()), ReadHeaderTimeout: 10 * time.Second}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -262,4 +263,126 @@ func TestOverWebSocket(t *testing.T) {
 
 	b.Close(websocket.StatusNormalClosure, "")
 	next(a, proto.Left)
+}
+
+func find(h *Hub, c *client, region string) {
+	h.handle(c, proto.Msg{Type: proto.Find, Region: region})
+}
+
+func TestRegionsOnlyMatchTheirOwnPool(t *testing.T) {
+	h := NewHub()
+	eu, na := testClient(h), testClient(h)
+	find(h, eu, "eu")
+	find(h, na, "na")
+	expect(t, eu, "waiting")
+	expect(t, na, "waiting")
+
+	eu2 := testClient(h)
+	find(h, eu2, "europe") // alias
+	expect(t, eu, "matched")
+	expect(t, eu2, "matched")
+	if eu.partner != eu2 {
+		t.Fatal("eu was not paired with the other eu client")
+	}
+	expect(t, na, "")
+}
+
+func TestAnyMatchesEveryRegion(t *testing.T) {
+	h := NewHub()
+	na := testClient(h)
+	find(h, na, "us")
+	expect(t, na, "waiting")
+
+	anyone := testClient(h)
+	find(h, anyone, "")
+	got := expect(t, anyone, "matched")
+	if got[0].Region != "na" {
+		t.Errorf("matched region = %q, want the partner's region na", got[0].Region)
+	}
+	expect(t, na, "matched")
+
+	// and a regional newcomer pairs with someone waiting on "any"
+	a2, asia := testClient(h), testClient(h)
+	find(h, a2, "any")
+	find(h, asia, "asia")
+	expect(t, a2, "waiting,matched")
+	expect(t, asia, "matched")
+}
+
+func TestQueueSkipsIncompatibleRegions(t *testing.T) {
+	h := NewHub()
+	na, eu1, eu2 := testClient(h), testClient(h), testClient(h)
+	find(h, na, "na")
+	find(h, eu1, "eu")
+	find(h, eu2, "oceania")
+
+	c := testClient(h)
+	find(h, c, "eu")
+	if c.partner != eu1 {
+		t.Fatal("eu newcomer should skip the waiting na client and pair with eu")
+	}
+	anyone := testClient(h)
+	find(h, anyone, "any")
+	if anyone.partner != na {
+		t.Fatal("any newcomer should pair with the longest-waiting client (na)")
+	}
+}
+
+func TestUnknownRegionIsRejected(t *testing.T) {
+	h := NewHub()
+	c := testClient(h)
+	find(h, c, "atlantis")
+	expect(t, c, "error")
+	if c.queued {
+		t.Fatal("client queued with an unknown region")
+	}
+}
+
+func TestOnlineHereCountsYourPool(t *testing.T) {
+	h := NewHub()
+	eu, na, anyone := testClient(h), testClient(h), testClient(h)
+	find(h, eu, "eu")
+	find(h, na, "na")
+	_ = anyone
+	lastOnline := func(c *client) proto.Msg {
+		var m proto.Msg
+		for {
+			select {
+			case x := <-c.send:
+				if x.Type == proto.Online {
+					m = x
+				}
+			default:
+				return m
+			}
+		}
+	}
+	if m := lastOnline(eu); m.Count != 3 || m.Here != 2 {
+		t.Errorf("eu sees %d online, %d here; want 3 and 2 (eu + any)", m.Count, m.Here)
+	}
+	if m := lastOnline(anyone); m.Here != 3 {
+		t.Errorf("any sees %d here, want everyone (3)", m.Here)
+	}
+}
+
+func TestStatsEndpoint(t *testing.T) {
+	h := NewHub()
+	a, b := testClient(h), testClient(h)
+	find(h, a, "eu")
+	find(h, b, "na")
+	srv := httptest.NewServer(NewMux(h))
+	defer srv.Close()
+
+	resp, err := srv.Client().Get(srv.URL + "/stats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var s Stats
+	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Online != 2 || s.Regions["eu"] != 1 || s.Waiting["na"] != 1 {
+		t.Fatalf("stats = %+v", s)
+	}
 }
