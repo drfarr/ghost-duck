@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -12,7 +13,7 @@ import (
 func setup(t *testing.T) (*Model, chan proto.Msg) {
 	t.Helper()
 	out := make(chan proto.Msg, 64)
-	m := newModel(out)
+	m := newModel(Config{Region: "eu"}, out)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	return m, out
 }
@@ -114,5 +115,92 @@ func TestStrangerTextIsSanitised(t *testing.T) {
 		if strings.ContainsRune(l.text, '\x1b') {
 			t.Fatalf("escape character reached the transcript: %q", l.text)
 		}
+	}
+}
+
+func TestFindCarriesRegion(t *testing.T) {
+	m, out := setup(t)
+	m.Update(serverMsg{Type: proto.Matched, Region: "eu"})
+	if !strings.Contains(m.View(), "from Europe") {
+		t.Error("partner's region not shown")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	got := sent(out)
+	if len(got) != 1 || got[0].Region != "eu" {
+		t.Fatalf("find sent %+v, want region eu", got)
+	}
+}
+
+func TestWaitingScreenShowsDuck(t *testing.T) {
+	m, _ := setup(t)
+	v := m.View()
+	if !strings.Contains(v, "Looking for a stranger in Europe") {
+		t.Error("waiting caption missing")
+	}
+	if !strings.ContainsAny(v, "▀▄") {
+		t.Error("duck not drawn on the waiting screen")
+	}
+	if !m.animating() {
+		t.Error("waiting screen should animate")
+	}
+	x := m.duckX
+	m.Update(frameMsg{})
+	if m.duckX == x {
+		t.Error("duck did not move on a frame")
+	}
+}
+
+func TestDuckTurnsAtTheEdge(t *testing.T) {
+	m, _ := setup(t)
+	for i := 0; i < 200; i++ {
+		m.Update(frameMsg{})
+	}
+	w, _ := m.duckSize()
+	if m.duckX < 0 || m.duckX > m.width-w {
+		t.Fatalf("duck walked off screen: x=%d", m.duckX)
+	}
+}
+
+func TestGhostMessagesFadeAndVanish(t *testing.T) {
+	out := make(chan proto.Msg, 64)
+	m := newModel(Config{Linger: 10 * time.Second}, out)
+	clock := time.Unix(1000, 0)
+	m.now = func() time.Time { return clock }
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(serverMsg{Type: proto.Matched})
+	m.Update(serverMsg{Type: proto.Text, Text: "boo"})
+
+	if !m.animating() {
+		t.Fatal("ghost messages should keep the animation running")
+	}
+	clock = clock.Add(9 * time.Second) // dissolving
+	m.Update(frameMsg{})
+	if len(m.lines) != 2 {
+		t.Fatalf("message gone too early: %d lines", len(m.lines))
+	}
+	clock = clock.Add(2 * time.Second) // past linger
+	m.Update(frameMsg{})
+	if strings.Contains(m.View(), "boo") || len(m.lines) != 1 {
+		t.Fatal("message did not vanish after linger")
+	}
+	if m.lines[0].who != sys {
+		t.Fatal("system line should stay")
+	}
+	if m.animating() {
+		t.Error("nothing left to animate, ticker should stop")
+	}
+}
+
+func TestDissolveIsStableAndComplete(t *testing.T) {
+	a := dissolve(7, "hello world", 0.5)
+	if a != dissolve(7, "hello world", 0.5) {
+		t.Fatal("dissolve should be deterministic")
+	}
+	if strings.TrimSpace(dissolve(7, "hello world", 1.0)) != "" {
+		t.Fatal("fully dissolved text should be blank")
+	}
+	if dissolve(7, "hello world", 0) == "" {
+		t.Fatal("undissolved text should remain")
 	}
 }

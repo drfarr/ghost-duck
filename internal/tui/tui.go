@@ -4,6 +4,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -14,12 +15,27 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/drfarr/ghost-duck/internal/art"
 	"github.com/drfarr/ghost-duck/internal/proto"
 )
+
+// Config is what the chat command needs.
+type Config struct {
+	Server string        // relay WebSocket URL
+	Region string        // matching pool, already normalised
+	Linger time.Duration // how long messages stay before fading away; 0 keeps them
+}
 
 const (
 	typingIdle   = 2 * time.Second
 	writeTimeout = 5 * time.Second
+	frameEvery   = 120 * time.Millisecond
+	maxDuck      = 36 // widest the mascot gets, in cells
+
+	// Ghost messages: solid for the first half of their life, then fade,
+	// then dissolve over the last stretch.
+	fadeFrom     = 0.5
+	dissolveFrom = 0.85
 )
 
 type state int
@@ -42,6 +58,8 @@ const (
 type line struct {
 	who  speaker
 	text string
+	born time.Time
+	id   uint32
 }
 
 // Messages fed into the Bubble Tea program.
@@ -49,95 +67,174 @@ type (
 	serverMsg      proto.Msg
 	connLostMsg    struct{ err error }
 	typingCheckMsg struct{}
+	frameMsg       struct{}
+)
+
+const (
+	youHex      = "#5fafff"
+	strangerHex = "#ff6b6b"
+	duckHex     = "#f6a434"
 )
 
 var (
-	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("13"))
-	dimStyle      = lipgloss.NewStyle().Faint(true)
-	sysStyle      = lipgloss.NewStyle().Faint(true).Italic(true)
-	youStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
-	strangerStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
-	warnStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
-	inputBox      = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8")).Padding(0, 1)
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(duckHex))
+	dimStyle   = lipgloss.NewStyle().Faint(true)
+	sysStyle   = lipgloss.NewStyle().Faint(true).Italic(true)
+	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
+	inputBox   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8")).Padding(0, 1)
+
+	// Ghost message text fades from readable towards the background.
+	textFrom = lipgloss.AdaptiveColor{Light: "#1a1a1a", Dark: "#e8e8e8"}
+	textTo   = lipgloss.AdaptiveColor{Light: "#dcdcdc", Dark: "#3a3a3a"}
 )
 
 // Model is the chat screen. out is drained by a single writer goroutine so
 // messages reach the server in the order they were queued.
 type Model struct {
+	cfg   Config
 	out   chan<- proto.Msg
+	now   func() time.Time
+	dark  bool // terminal background, detected once before the UI starts
 	vp    viewport.Model
 	input textinput.Model
 	lines []line
+	ids   uint32
 
 	state          state
-	online         int
+	online, here   int
 	strangerTyping bool
 	typingSent     bool
 	lastKey        time.Time
 	confirmSkip    bool
 
+	// animation
+	ticking bool
+	frame   int
+	duckX   int
+	duckDir int
+
 	width, height int
 	ready         bool
 }
 
-func newModel(out chan<- proto.Msg) *Model {
+func newModel(cfg Config, out chan<- proto.Msg) *Model {
 	in := textinput.New()
 	in.Placeholder = "Type a message…"
 	in.Prompt = "› "
 	in.CharLimit = proto.MaxTextLen
 	in.Focus()
 
-	m := &Model{out: out, input: in, state: stateWaiting}
-	m.system("Looking for a stranger…")
-	return m
+	if cfg.Region == "" {
+		cfg.Region = proto.AnyRegion
+	}
+	return &Model{cfg: cfg, out: out, now: time.Now, dark: true, input: in, state: stateWaiting, duckDir: 1}
 }
 
-func (m *Model) Init() tea.Cmd { return textinput.Blink }
+func (m *Model) Init() tea.Cmd {
+	m.ticking = true
+	return tea.Batch(textinput.Blink, frameTick())
+}
+
+func frameTick() tea.Cmd {
+	return tea.Tick(frameEvery, func(time.Time) tea.Msg { return frameMsg{} })
+}
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
-		return m, nil
 
 	case tea.KeyMsg:
-		return m.key(msg)
+		cmd = m.key(msg)
 
 	case serverMsg:
 		m.fromServer(proto.Msg(msg))
-		return m, nil
 
 	case connLostMsg:
 		if m.state != stateOffline {
 			m.state = stateOffline
 			m.strangerTyping = false
-			m.system("Lost connection to the server. Press Ctrl+C to quit.")
+			m.system("Lost connection to the relay. Press Ctrl+C to quit.")
 		}
-		return m, nil
 
 	case typingCheckMsg:
-		if m.typingSent && time.Since(m.lastKey) >= typingIdle {
+		if m.typingSent && m.now().Sub(m.lastKey) >= typingIdle {
 			m.setTyping(false)
 		}
-		return m, nil
-	}
 
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	case frameMsg:
+		m.ticking = false
+		m.animate()
+
+	default:
+		m.input, cmd = m.input.Update(msg)
+	}
+	return m, tea.Batch(cmd, m.keepTicking())
 }
 
-func (m *Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+// keepTicking schedules the next animation frame while anything is moving:
+// the duck on the waiting screen, or ghost messages still fading.
+func (m *Model) keepTicking() tea.Cmd {
+	if m.ticking || !m.animating() {
+		return nil
+	}
+	m.ticking = true
+	return frameTick()
+}
+
+func (m *Model) animating() bool {
+	if m.state == stateWaiting {
+		return true
+	}
+	return m.cfg.Linger > 0 && m.hasGhosts()
+}
+
+func (m *Model) hasGhosts() bool {
+	for _, l := range m.lines {
+		if l.who != sys {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) animate() {
+	m.frame++
+	if m.state == stateWaiting {
+		w, _ := m.duckSize()
+		room := max(m.width-w, 0)
+		m.duckX += m.duckDir
+		if m.duckX >= room {
+			m.duckX, m.duckDir = room, -1
+		} else if m.duckX <= 0 {
+			m.duckX, m.duckDir = 0, 1
+		}
+	}
+	if m.cfg.Linger > 0 && m.hasGhosts() {
+		now := m.now()
+		kept := m.lines[:0]
+		for _, l := range m.lines {
+			if l.who == sys || now.Sub(l.born) < m.cfg.Linger {
+				kept = append(kept, l)
+			}
+		}
+		m.lines = kept
+		m.refresh()
+	}
+}
+
+func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	switch k.Type {
 	case tea.KeyCtrlC:
-		return m, tea.Quit
+		return tea.Quit
 	case tea.KeyEsc:
 		m.next()
-		return m, nil
+		return nil
 	case tea.KeyEnter:
 		m.submit()
-		return m, nil
+		return nil
 	}
 
 	m.confirmSkip = false
@@ -145,11 +242,11 @@ func (m *Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(k)
 	if m.state == stateChatting && m.input.Value() != before {
-		m.lastKey = time.Now()
+		m.lastKey = m.now()
 		m.setTyping(m.input.Value() != "")
-		return m, tea.Batch(cmd, tea.Tick(typingIdle, func(time.Time) tea.Msg { return typingCheckMsg{} }))
+		return tea.Batch(cmd, tea.Tick(typingIdle, func(time.Time) tea.Msg { return typingCheckMsg{} }))
 	}
-	return m, cmd
+	return cmd
 }
 
 // next handles Esc: press twice to leave a chat, once to find a new stranger
@@ -162,14 +259,12 @@ func (m *Model) next() {
 			return
 		}
 		m.confirmSkip = false
-		m.system("You left the chat.")
 		fallthrough
 	case stateIdle:
 		m.typingSent = false
 		m.strangerTyping = false
 		m.state = stateWaiting
-		m.push(proto.Msg{Type: proto.Find})
-		m.system("Looking for a stranger…")
+		m.push(proto.Msg{Type: proto.Find, Region: m.cfg.Region})
 	}
 }
 
@@ -181,7 +276,7 @@ func (m *Model) submit() {
 	m.confirmSkip = false
 	m.typingSent = false // the stranger's client clears the indicator on a message
 	m.push(proto.Msg{Type: proto.Text, Text: text})
-	m.add(line{who: you, text: text})
+	m.add(you, text)
 	m.input.Reset()
 }
 
@@ -194,10 +289,18 @@ func (m *Model) fromServer(msg proto.Msg) {
 		m.confirmSkip = false
 		m.strangerTyping = false
 		m.lines = nil
-		m.system("You're now chatting with a random stranger. Say hi! Be kind.")
+		who := "a random stranger"
+		if msg.Region != "" && msg.Region != proto.AnyRegion {
+			who += " from " + proto.RegionName(msg.Region)
+		}
+		hint := " Say hi! Be kind."
+		if m.cfg.Linger > 0 {
+			hint = fmt.Sprintf(" Say hi! Messages vanish after %s.", short(m.cfg.Linger))
+		}
+		m.system("You're now chatting with " + who + "." + hint)
 	case proto.Text:
 		m.strangerTyping = false
-		m.add(line{who: stranger, text: proto.Clean(msg.Text)})
+		m.add(stranger, proto.Clean(msg.Text))
 	case proto.Typing:
 		m.strangerTyping = msg.On
 	case proto.Left:
@@ -209,7 +312,7 @@ func (m *Model) fromServer(msg proto.Msg) {
 			m.system("Stranger has disconnected. Press Esc to find someone new.")
 		}
 	case proto.Online:
-		m.online = msg.Count
+		m.online, m.here = msg.Count, msg.Here
 	case proto.Error:
 		m.system("⚠ " + proto.Clean(msg.Text))
 	}
@@ -230,10 +333,11 @@ func (m *Model) push(msg proto.Msg) {
 	}
 }
 
-func (m *Model) system(text string) { m.add(line{who: sys, text: text}) }
+func (m *Model) system(text string) { m.add(sys, text) }
 
-func (m *Model) add(l line) {
-	m.lines = append(m.lines, l)
+func (m *Model) add(who speaker, text string) {
+	m.ids++
+	m.lines = append(m.lines, line{who: who, text: text, born: m.now(), id: m.ids})
 	m.refresh()
 }
 
@@ -255,22 +359,102 @@ func (m *Model) refresh() {
 		return
 	}
 	wrap := lipgloss.NewStyle().Width(m.width)
+	now := m.now()
 	var b strings.Builder
 	for i, l := range m.lines {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		switch l.who {
-		case sys:
+		if l.who == sys {
 			b.WriteString(wrap.Render(sysStyle.Render(l.text)))
-		case you:
-			b.WriteString(wrap.Render(youStyle.Render("You: ") + l.text))
-		case stranger:
-			b.WriteString(wrap.Render(strangerStyle.Render("Stranger: ") + l.text))
+			continue
 		}
+		label, labelHex := "You: ", youHex
+		if l.who == stranger {
+			label, labelHex = "Stranger: ", strangerHex
+		}
+		b.WriteString(wrap.Render(m.ghost(l, now, label, labelHex)))
 	}
 	m.vp.SetContent(b.String())
 	m.vp.GotoBottom()
+}
+
+// ghost renders a chat line at its current age: solid, fading, or dissolving.
+func (m *Model) ghost(l line, now time.Time, label, labelHex string) string {
+	if m.cfg.Linger <= 0 {
+		return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(labelHex)).Render(label) + l.text
+	}
+	life := float64(now.Sub(l.born)) / float64(m.cfg.Linger)
+	fade := clamp01((life - fadeFrom) / (dissolveFrom - fadeFrom))
+	pick := func(c lipgloss.AdaptiveColor) string {
+		if m.dark {
+			return c.Dark
+		}
+		return c.Light
+	}
+	to := pick(textTo)
+	labelStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(lerpHex(labelHex, to, fade)))
+	textStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(lerpHex(pick(textFrom), to, fade)))
+
+	text := l.text
+	if life > dissolveFrom {
+		text = dissolve(l.id, text, (life-dissolveFrom)/(1-dissolveFrom))
+	}
+	return labelStyle.Render(label) + textStyle.Render(text)
+}
+
+// dissolve blanks out a growing, stable subset of characters (p from 0 to 1),
+// with a faint speck just before each one disappears.
+func dissolve(id uint32, s string, p float64) string {
+	rs := []rune(s)
+	for i, r := range rs {
+		if r == ' ' {
+			continue
+		}
+		h := fnv.New32a()
+		fmt.Fprintf(h, "%d:%d", id, i)
+		v := float64(h.Sum32()%1000) / 1000
+		switch {
+		case v < p:
+			rs[i] = ' '
+		case v < p+0.12:
+			rs[i] = '·'
+		}
+	}
+	return string(rs)
+}
+
+func (m *Model) duckSize() (int, int) {
+	// room for the duck, one hop row and a two-line caption
+	return art.Size(m.width, m.vp.Height-3, maxDuck)
+}
+
+func (m *Model) waitingView() string {
+	where := ""
+	if m.cfg.Region != proto.AnyRegion {
+		where = " in " + proto.RegionName(m.cfg.Region)
+	}
+	dots := strings.Repeat(".", m.frame/4%4)
+	caption := dimStyle.Render(fmt.Sprintf("Looking for a stranger%s%-3s", where, dots))
+	caption = lipgloss.PlaceHorizontal(m.width, lipgloss.Center, caption)
+
+	w, _ := m.duckSize()
+	if w == 0 {
+		return lipgloss.Place(m.width, m.vp.Height, lipgloss.Left, lipgloss.Center, caption)
+	}
+	x := min(max(m.duckX, 0), max(m.width-w, 0))
+	pad := strings.Repeat(" ", x)
+	rows := strings.Split(art.Duck(w, m.duckDir < 0), "\n")
+	for i := range rows {
+		rows[i] = pad + rows[i]
+	}
+	duck := strings.Join(rows, "\n")
+	if m.frame/2%2 == 0 { // a little waddle hop
+		duck = "\n" + duck
+	} else {
+		duck += "\n"
+	}
+	return lipgloss.Place(m.width, m.vp.Height, lipgloss.Left, lipgloss.Center, duck+"\n\n"+caption)
 }
 
 func (m *Model) View() string {
@@ -279,12 +463,24 @@ func (m *Model) View() string {
 	}
 
 	title := titleStyle.Render("ghost duck")
+	if m.cfg.Region != proto.AnyRegion {
+		title += dimStyle.Render(" · " + proto.RegionName(m.cfg.Region))
+	}
 	online := ""
 	if m.online > 0 {
-		online = dimStyle.Render(fmt.Sprintf("%d online", m.online))
+		online = fmt.Sprintf("%d online", m.online)
+		if m.cfg.Region != proto.AnyRegion {
+			online += fmt.Sprintf(" · %d in your pool", m.here)
+		}
+		online = dimStyle.Render(online)
 	}
 	gap := max(m.width-lipgloss.Width(title)-lipgloss.Width(online), 1)
 	header := title + strings.Repeat(" ", gap) + online
+
+	body := m.vp.View()
+	if m.state == stateWaiting {
+		body = m.waitingView()
+	}
 
 	status := ""
 	switch {
@@ -306,30 +502,49 @@ func (m *Model) View() string {
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		header,
-		m.vp.View(),
+		body,
 		status,
 		inputBox.Width(max(m.width-2, 10)).Render(m.input.View()),
 		dimStyle.Render(help),
 	)
 }
 
-// Run connects to the relay at server and runs the chat UI until the user quits.
-func Run(server string) error {
+func clamp01(f float64) float64 { return min(max(f, 0), 1) }
+
+func lerpHex(a, b string, t float64) string {
+	var ar, ag, ab, br, bg, bb int
+	fmt.Sscanf(a, "#%02x%02x%02x", &ar, &ag, &ab)
+	fmt.Sscanf(b, "#%02x%02x%02x", &br, &bg, &bb)
+	mix := func(x, y int) int { return x + int(float64(y-x)*t) }
+	return fmt.Sprintf("#%02x%02x%02x", mix(ar, br), mix(ag, bg), mix(ab, bb))
+}
+
+func short(d time.Duration) string {
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%ds", int(d.Seconds()))
+}
+
+// Run connects to the relay and runs the chat UI until the user quits.
+func Run(cfg Config) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
-	conn, _, err := websocket.Dial(dialCtx, server, nil)
+	dialCtx, dialCancel := context.WithTimeout(ctx, 8*time.Second)
+	conn, _, err := websocket.Dial(dialCtx, cfg.Server, nil)
 	dialCancel()
 	if err != nil {
-		return fmt.Errorf("can't reach the relay at %s: %w\nStart one with: ghostduck serve", server, err)
+		return fmt.Errorf("can't reach the relay at %s: %w", cfg.Server, err)
 	}
 	defer conn.CloseNow()
 
 	out := make(chan proto.Msg, 64)
-	out <- proto.Msg{Type: proto.Find}
+	out <- proto.Msg{Type: proto.Find, Region: cfg.Region}
 
-	p := tea.NewProgram(newModel(out), tea.WithAltScreen())
+	m := newModel(cfg, out)
+	m.dark = lipgloss.HasDarkBackground()
+	p := tea.NewProgram(m, tea.WithAltScreen())
 
 	go func() {
 		for {
