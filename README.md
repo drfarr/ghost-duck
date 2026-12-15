@@ -20,7 +20,7 @@ ghost-duck chat --region eu
 
 - `--region eu`: only meet people who picked the same region. Choose from `any` (the default, which matches everyone), `eu`, `na`, `sa`, `asia`, `africa` and `oceania`. Aliases like `us` and `uk` work too. You can also set `GHOSTDUCK_REGION`.
 - `--linger 90s`: how long a message stays before it fades and dissolves. `0` keeps messages.
-- `--server wss://host/ws`: use a different relay. You can also set `GHOSTDUCK_SERVER`.
+- `--server wss://host/ws`: use a different relay. You can also set `GHOSTDUCK_SERVER`. The default is the public relay at `wss://ghost-duck.fly.dev/ws`.
 
 Keys: `Enter` sends. `Esc` twice leaves the chat and finds someone new; after the stranger has left, once is enough. `Ctrl+C` quits.
 
@@ -32,6 +32,8 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck
 ```
 
 Endpoints: `/ws` (chat), `/stats` (per-region counts, no identities), `/healthz`.
+
+The public relay runs on Fly.io from `fly.toml`: one machine in `lhr` that stops when idle and wakes on the next connection. Deploy with `flyctl deploy --remote-only`. Keep it to one machine, because pairs live in memory.
 
 ## How it works
 

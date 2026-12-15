@@ -29,7 +29,7 @@ import (
 var (
 	version = "dev"
 	// defaultServer is the public relay. Override with --server or GHOSTDUCK_SERVER.
-	defaultServer = "ws://localhost:7777/ws"
+	defaultServer = "wss://ghost-duck.fly.dev/ws"
 )
 
 const usage = `ghost duck: anonymous text chat with a random stranger.
