@@ -1,0 +1,34 @@
+# Fly.io config for the public relay. One machine only: the waiting queue and
+# pairs live in memory, so a second machine would split people up.
+app = "ghost-duck"
+primary_region = "lhr"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "7777"
+
+[http_service]
+  internal_port = 7777
+  force_https = true
+  # Stop when nobody is connected, start again on the next connection.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 2000
+    hard_limit = 2500
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "3s"
+    grace_period = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
