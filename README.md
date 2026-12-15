@@ -1,5 +1,7 @@
 # ghost duck
 
+<img src="docs/mascot.png" alt="ghost duck mascot" width="120">
+
 Anonymous, text-only chat with a random stranger, in your terminal. Messages are relayed, never stored, and fade away on screen.
 
 ```sh
@@ -38,8 +40,7 @@ The public relay runs on Fly.io from `fly.toml`: one machine in `lhr` that stops
 ## How it works
 
 - `internal/server`: the relay. It keeps one queue in arrival order, and a newcomer pairs with the longest-waiting person in a compatible region (the same region, or either side chose `any`). Text is stripped of control characters, capped at 1000 characters and rate limited. Nothing is stored or logged.
-- `internal/tui`: the Bubble Tea client. It shows a waddling ghost duck while you wait and ghost messages while you chat.
-- `internal/art`: the mascot, drawn with half-block characters at any size from an embedded PNG.
+- `internal/tui`: the Bubble Tea client. While you wait, a little text duck waddles and quacks; while you chat, messages fade away.
 - `internal/proto`: the JSON messages and the region list.
 
 ```sh
