@@ -24,7 +24,7 @@ const (
 // ServeHTTP upgrades the request to a WebSocket and runs the client until it
 // disconnects.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: h.Origins})
 	if err != nil {
 		return
 	}
@@ -109,9 +109,14 @@ func NewMux(h *Hub) http.Handler {
 	return mux
 }
 
-// ListenAndServe runs the relay on addr until ctx is cancelled.
-func ListenAndServe(ctx context.Context, addr string) error {
-	srv := &http.Server{Addr: addr, Handler: NewMux(NewHub()), ReadHeaderTimeout: 10 * time.Second}
+// ListenAndServe runs the relay on addr until ctx is cancelled. origins
+// replaces DefaultOrigins when it isn't empty.
+func ListenAndServe(ctx context.Context, addr string, origins []string) error {
+	h := NewHub()
+	if len(origins) > 0 {
+		h.Origins = origins
+	}
+	srv := &http.Server{Addr: addr, Handler: NewMux(h), ReadHeaderTimeout: 10 * time.Second}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()

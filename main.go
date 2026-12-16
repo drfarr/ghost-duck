@@ -156,11 +156,13 @@ func fetchStats(wsURL string) (server.Stats, error) {
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", defaultAddr(), "address to listen on (also GHOSTDUCK_ADDR or PORT)")
+	origins := fs.String("origins", os.Getenv("GHOSTDUCK_ORIGINS"),
+		"comma-separated web origins allowed to connect from a browser, like example.com or localhost:* (default "+strings.Join(server.DefaultOrigins, ",")+")")
 	_ = fs.Parse(args)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return server.ListenAndServe(ctx, *addr)
+	return server.ListenAndServe(ctx, *addr, splitList(*origins))
 }
 
 func defaultAddr() string {
@@ -179,6 +181,17 @@ func regionCodes() string {
 		codes[i] = r.Code
 	}
 	return strings.Join(codes, ", ")
+}
+
+// splitList splits a comma-separated flag value, dropping blanks.
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func envOr(key, fallback string) string {

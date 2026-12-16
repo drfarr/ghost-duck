@@ -39,14 +39,23 @@ func newClient(kill func()) *client {
 // longest-waiting person in a compatible region: the same region, or either
 // side chose "any".
 type Hub struct {
+	// Origins are the web pages allowed to connect from a browser, as host
+	// patterns like "drfarr.github.io" or "localhost:*". Clients that send no
+	// Origin header, like the terminal client, can always connect.
+	Origins []string
+
 	mu      sync.Mutex
 	clients map[*client]struct{}
 	queue   []*client
 	now     func() time.Time
 }
 
+// DefaultOrigins lets the browser client on the project site, and local
+// copies of it, use the relay.
+var DefaultOrigins = []string{"drfarr.github.io", "localhost:*", "127.0.0.1:*"}
+
 func NewHub() *Hub {
-	return &Hub{clients: map[*client]struct{}{}, now: time.Now}
+	return &Hub{Origins: DefaultOrigins, clients: map[*client]struct{}{}, now: time.Now}
 }
 
 func (h *Hub) add(c *client) {

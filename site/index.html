@@ -96,6 +96,14 @@
   .copy:hover { background: #ffbd5c; }
 
   .alt { margin: 0; color: var(--mist); font-size: 1rem; }
+  .browser { margin: 1.75rem 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; color: var(--mist); font-size: 1rem; }
+  .cta {
+    display: inline-block; padding: 0.6rem 1.3rem;
+    color: var(--dusk); background: var(--duck);
+    border-radius: 999px; text-decoration: none;
+    font-weight: 750; font-variation-settings: var(--casual);
+  }
+  .cta:hover { color: var(--dusk); background: #ffbd5c; }
 
   /* The live waiting screen, drawn like the TUI. */
   figure { margin: 0; }
@@ -209,6 +217,7 @@
     <pre class="install" id="install"><span class="p">$ </span>go install github.com/drfarr/ghost-duck@latest
 <span class="p">$ </span>ghost-duck chat --region eu<button class="copy" type="button" data-copy="go install github.com/drfarr/ghost-duck@latest&#10;ghost-duck chat --region eu">Copy</button></pre>
     <p class="alt">No Go? <a href="https://github.com/drfarr/ghost-duck/releases/latest">Download a binary</a> for macOS, Linux or Windows.</p>
+    <p class="browser"><a class="cta" href="chat.html">Chat in your browser</a> <span>No install, same strangers.</span></p>
   </div>
 
   <figure>
@@ -286,6 +295,7 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
   <p>Open source under the MIT licence. <a href="https://github.com/drfarr/ghost-duck">Source on GitHub</a>.</p>
 </footer>
 
+<script src="ghost.js"></script>
 <script>
 (() => {
   // Copy the install commands.
@@ -304,46 +314,14 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
   // The live waiting screen. It follows the TUI: the ghost floats and
   // quacks while waiting; in a chat, messages stay solid for half their
   // life, fade, then dissolve over the last 15%.
+  const G = window.GhostDuck;
   const $ = (id) => document.getElementById(id);
-  const waiting = $("waiting"), chat = $("chat"), status = $("status");
-  const floatBox = $("float"), group = $("group"), ghostEl = $("ghost");
-  const bubble = $("bubble"), caption = $("caption");
+  const waiting = $("waiting"), chat = $("chat"), status = $("status"), caption = $("caption");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const floater = new G.Floater({ box: $("float"), group: $("group"), art: $("ghost"), bubble: $("bubble"), still: reduce });
 
-  const FRAME = 120, LINGER = 9000, FADE_FROM = 0.5, DISSOLVE_FROM = 0.85;
-  const QUACK_EVERY = 24, QUACK_FOR = 10, BLINK_EVERY = 40, BLINK_FOR = 2;
+  const LINGER = 9000;
   const COLORS = { you: "#5fafff", stranger: "#ff6b6b", text: "#e8e8f5", gone: "#3a3666" };
-
-  function ghost(left, frame, quacking) {
-    let eyes = left ? " ◕ ◕  " : "  ◕ ◕ ";
-    let mouth = left ? "  ◡   " : "   ◡  ";
-    if (frame % BLINK_EVERY >= BLINK_EVERY - BLINK_FOR) eyes = eyes.replaceAll("◕", "-");
-    if (quacking) mouth = mouth.replace("◡", "o");
-    const hem = Math.floor(frame / 2) % 2 ? "╰╮╭╯╰╮╭╯" : "╰╯╰╯╰╯╰╯";
-    return ["  ╭────╮  ", " ╭╯    ╰╮ ", " │" + eyes + "│ ", " │" + mouth + "│ ", " │      │ ", " " + hem + " "].join("\n");
-  }
-
-  function fnv(s) {
-    let h = 0x811c9dc5;
-    for (const ch of new TextEncoder().encode(s)) { h ^= ch; h = Math.imul(h, 0x01000193) >>> 0; }
-    return h;
-  }
-
-  function dissolve(id, s, p) {
-    return [...s].map((c, i) => {
-      if (c === " ") return c;
-      const v = (fnv(id + ":" + i) % 1000) / 1000;
-      return v < p ? " " : v < p + 0.12 ? "·" : c;
-    }).join("");
-  }
-
-  function lerp(a, b, t) {
-    const pa = a.match(/\w\w/g).map((x) => parseInt(x, 16));
-    const pb = b.match(/\w\w/g).map((x) => parseInt(x, 16));
-    return "#" + pa.map((x, i) => Math.round(x + (pb[i] - x) * t).toString(16).padStart(2, "0")).join("");
-  }
-
-  const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
   // One loop of the story: wait, meet someone, chat, they leave.
   const script = [
@@ -358,7 +336,7 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
   ];
   const WAIT_FOR = 6200, CHAT_FOR = 19000;
 
-  let frame = 0, x = 0, dir = 1, lines = [], nextLine = 0, phase = "waiting", phaseStart = 0, id = 0;
+  let frame = 0, lines = [], nextLine = 0, phase = "waiting", phaseStart = 0, id = 0;
 
   function startWaiting(now) {
     phase = "waiting"; phaseStart = now; lines = []; nextLine = 0;
@@ -371,22 +349,8 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
   }
 
   function drawWaiting() {
-    const quacking = frame % QUACK_EVERY < QUACK_FOR;
-    const maxX = Math.max(floatBox.clientWidth - group.offsetWidth, 0);
-    if (!quacking && !reduce) {
-      x += dir * 6;
-      if (x >= maxX) { x = maxX; dir = -1; }
-      if (x <= 0) { x = 0; dir = 1; }
-    }
-    x = Math.min(x, maxX);
-    const left = dir < 0;
-    const bob = !reduce && !quacking && Math.floor(frame / 2) % 2 === 0 ? -0.6 : 0;
-    ghostEl.textContent = ghost(left, frame, quacking);
-    group.classList.toggle("left", left);
-    group.style.transform = `translate(${x}px, ${bob}em)`;
-    bubble.classList.toggle("on", quacking);
-    bubble.textContent = ["quack!", "quack quack", "QUACK!", "quack?"][Math.floor(frame / QUACK_EVERY) % 4];
-    caption.textContent = "Looking for a stranger in Europe" + ".".repeat(Math.floor(frame / 4) % 4).padEnd(3, " ");
+    floater.step(frame);
+    caption.textContent = "Looking for a stranger in Europe" + ".".repeat(Math.floor(frame / 4) % 4).padEnd(3, "\u00a0");
   }
 
   function drawChat(now) {
@@ -402,14 +366,12 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
     chat.replaceChildren(...lines.map((l) => {
       const p = document.createElement("p");
       if (l.who === "sys") { p.className = "sys"; p.textContent = l.text; return p; }
-      const life = (now - l.born) / LINGER;
-      const fade = clamp01((life - FADE_FROM) / (DISSOLVE_FROM - FADE_FROM));
-      const text = life > DISSOLVE_FROM ? dissolve(l.id, l.text, (life - DISSOLVE_FROM) / (1 - DISSOLVE_FROM)) : l.text;
+      const { fade, text } = G.age(l.id, l.text, (now - l.born) / LINGER);
       const b = document.createElement("b");
       b.textContent = l.who === "you" ? "You: " : "Stranger: ";
-      b.style.color = lerp(COLORS[l.who], COLORS.gone, fade);
+      b.style.color = G.lerp(COLORS[l.who], COLORS.gone, fade);
       p.append(b, text);
-      p.style.color = lerp(COLORS.text, COLORS.gone, fade);
+      p.style.color = G.lerp(COLORS.text, COLORS.gone, fade);
       return p;
     }));
     lines = lines.filter((l) => l.who === "sys" || now - l.born < LINGER);
@@ -446,10 +408,10 @@ docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
 
   startWaiting(performance.now());
   tick();
-  let timer = setInterval(tick, FRAME);
+  let timer = setInterval(tick, G.FRAME);
   document.addEventListener("visibilitychange", () => {
     clearInterval(timer);
-    if (!document.hidden) timer = setInterval(tick, FRAME);
+    if (!document.hidden) timer = setInterval(tick, G.FRAME);
   });
 })();
 </script>

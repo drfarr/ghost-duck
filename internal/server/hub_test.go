@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -263,6 +264,36 @@ func TestOverWebSocket(t *testing.T) {
 
 	b.Close(websocket.StatusNormalClosure, "")
 	next(a, proto.Left)
+}
+
+func TestBrowserOrigins(t *testing.T) {
+	h := NewHub()
+	h.Origins = []string{"drfarr.github.io", "localhost:*"}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	for origin, ok := range map[string]bool{
+		"":                         true, // the terminal client sends no Origin
+		"https://drfarr.github.io": true,
+		"http://localhost:8000":    true,
+		"https://evil.example":     false,
+	} {
+		opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
+		if origin != "" {
+			opts.HTTPHeader.Set("Origin", origin)
+		}
+		conn, _, err := websocket.Dial(ctx, url, opts)
+		if conn != nil {
+			conn.CloseNow()
+		}
+		if got := err == nil; got != ok {
+			t.Errorf("origin %q: connected=%v, want %v (err %v)", origin, got, ok, err)
+		}
+	}
 }
 
 func find(h *Hub, c *client, region string) {

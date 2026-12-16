@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Chat with a stranger: ghost duck</title>
+<meta name="description" content="Anonymous, text-only chat with a random stranger, in your browser. Messages are relayed, never stored, and fade away.">
+<meta name="theme-color" content="#1e1b3b">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👻</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Recursive:slnt,wght,CASL,MONO@-15..0,300..1000,0..1,0..1&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --dusk: #1e1b3b;
+    --panel: #262247;
+    --edge: #403b6e;
+    --ghost: #d4d4f5;
+    --mist: #9d9ac4;
+    --duck: #f6a434;
+    --you: #5fafff;
+    --stranger: #ff6b6b;
+    --warn: #ffd75f;
+    --casual: "CASL" 1, "MONO" 0;
+    --art: Menlo, "DejaVu Sans Mono", Consolas, ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html, body { height: 100%; }
+  html { background: var(--dusk); color: var(--ghost); }
+
+  body {
+    margin: 0;
+    display: flex; flex-direction: column;
+    height: 100dvh;
+    font-family: "Recursive", system-ui, sans-serif;
+    font-variation-settings: "CASL" 0.5, "MONO" 0;
+    font-size: 1rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--ghost); text-decoration-color: var(--duck); text-underline-offset: 0.2em; }
+  a:hover { color: var(--duck); }
+  :focus-visible { outline: 2px solid var(--duck); outline-offset: 2px; border-radius: 4px; }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .bar {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
+    width: min(52rem, 100% - 2rem); margin: 0 auto;
+    padding: 0.9rem 0 0.6rem;
+  }
+  .brand { font-weight: 900; font-size: 1.35rem; font-variation-settings: var(--casual); color: var(--duck); text-decoration: none; }
+  .brand:hover { color: #ffbd5c; }
+  .online { color: var(--mist); font-size: 0.9rem; }
+
+  /* The chat window: same shape as the TUI. */
+  .tui {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    width: min(52rem, 100% - 2rem); margin: 0 auto;
+    padding: 0.9rem 1.1rem 1rem;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 14px;
+    font-family: var(--art);
+    font-size: 0.95rem;
+    line-height: 1.4;
+  }
+
+  .screen { position: relative; flex: 1; min-height: 0; }
+
+  .log {
+    position: absolute; inset: 0;
+    overflow-y: auto;
+    display: flex; flex-direction: column; gap: 0.35rem;
+    scrollbar-color: var(--edge) transparent;
+  }
+  .log::before { content: ""; margin-top: auto; } /* keeps lines at the bottom */
+  .log p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .log b { font-weight: 700; }
+  .log .sys { color: var(--mist); font-style: italic; }
+  .log .warn { color: var(--warn); font-style: normal; }
+
+  .center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    text-align: center; gap: 1rem;
+  }
+
+  .float { position: relative; width: 100%; height: 8.5em; }
+  .ghost-group { position: absolute; top: 0; left: 0; display: flex; align-items: flex-start; gap: 0.5ch; will-change: transform; }
+  .ghost-group.left { flex-direction: row-reverse; }
+  .ghost-art { margin: 0; color: var(--ghost); font: inherit; line-height: 1.15; }
+  .bubble {
+    margin-top: 2.7em; padding: 0.15em 1.1em;
+    color: var(--duck); font-weight: 700;
+    border: 1px solid var(--duck); border-radius: 8px;
+    white-space: nowrap; visibility: hidden;
+  }
+  .bubble.on { visibility: visible; }
+  .caption { margin: 0; color: var(--mist); }
+
+  .start h1 {
+    margin: 0;
+    font-family: "Recursive", system-ui, sans-serif;
+    font-variation-settings: var(--casual);
+    font-size: 1.6rem; font-weight: 850; line-height: 1.2;
+  }
+  .start p { margin: 0; max-width: 34ch; color: var(--mist); font-family: "Recursive", system-ui, sans-serif; }
+  .start .still { margin: 0; color: var(--ghost); line-height: 1.15; }
+  .pick { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.6rem; font-family: "Recursive", system-ui, sans-serif; }
+  .pick label { color: var(--mist); }
+
+  select, button, input { font: inherit; color: inherit; }
+  select {
+    padding: 0.45rem 0.6rem;
+    background: var(--dusk); border: 1px solid var(--edge); border-radius: 8px;
+  }
+  .go, .next {
+    font-family: "Recursive", system-ui, sans-serif;
+    font-variation-settings: var(--casual);
+    font-weight: 700;
+    border: 0; border-radius: 999px; cursor: pointer;
+  }
+  .go { padding: 0.55rem 1.3rem; color: var(--dusk); background: var(--duck); }
+  .go:hover { background: #ffbd5c; }
+  .go:disabled { opacity: 0.6; cursor: progress; }
+
+  .status { height: 1.4em; margin: 0.45rem 0 0.35rem; color: var(--mist); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .status.warn { color: var(--warn); }
+
+  .send { display: flex; gap: 0.6rem; }
+  .field {
+    flex: 1; min-width: 0;
+    display: flex; align-items: center; gap: 0.6ch;
+    padding: 0.35rem 0.8rem;
+    border: 1px solid var(--edge); border-radius: 8px;
+  }
+  .field:focus-within { border-color: var(--mist); }
+  .field span { color: var(--ghost); }
+  .field input { flex: 1; min-width: 0; padding: 0.15rem 0; background: none; border: 0; outline: none; font-family: var(--art); }
+  .field input::placeholder { color: var(--mist); }
+  .field input:disabled { cursor: not-allowed; }
+  .next { padding: 0 1rem; color: var(--ghost); background: var(--edge); white-space: nowrap; }
+  .next:hover { background: #4d4785; }
+  .next.confirm { color: var(--dusk); background: var(--duck); }
+
+  .foot {
+    width: min(52rem, 100% - 2rem); margin: 0 auto;
+    padding: 0.6rem 0 0.9rem;
+    color: var(--mist); font-size: 0.85rem;
+  }
+  .foot kbd { font-family: var(--art); font-size: 0.9em; padding: 0 0.35em; border: 1px solid var(--edge); border-radius: 5px; }
+
+  @media (max-width: 600px) {
+    .tui { font-size: 0.85rem; padding: 0.75rem 0.8rem 0.8rem; }
+    .keys { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <a class="brand" href="./">ghost duck</a>
+  <span class="online" id="online"></span>
+</header>
+
+<main class="tui">
+  <div class="screen">
+    <!-- Before connecting: pick a region and go. -->
+    <div class="center start" id="start">
+      <pre class="still" aria-hidden="true">  ╭────╮
+ ╭╯    ╰╮
+ │  ◕ ◕ │
+ │   ◡  │
+ │      │
+ ╰╯╰╯╰╯╰╯</pre>
+      <h1 id="start-title">Chat with a random stranger</h1>
+      <p id="start-text">Nobody sees who you are. Messages are relayed, never stored, and fade after 90 seconds.</p>
+      <form class="pick" id="pick">
+        <label for="region">Meet people in</label>
+        <select id="region"></select>
+        <button class="go" id="go" type="submit">Find a stranger</button>
+      </form>
+    </div>
+
+    <!-- Waiting for a stranger. -->
+    <div class="center" id="waiting" hidden>
+      <div class="float" id="float" aria-hidden="true">
+        <div class="ghost-group" id="group">
+          <pre class="ghost-art" id="ghost"></pre>
+          <span class="bubble" id="bubble">quack!</span>
+        </div>
+      </div>
+      <p class="caption" id="caption" role="status">Looking for a stranger</p>
+    </div>
+
+    <!-- The chat. -->
+    <div class="log" id="log" role="log" aria-live="polite" aria-relevant="additions" hidden></div>
+  </div>
+
+  <div class="status" id="status" role="status"></div>
+  <form class="send" id="send">
+    <label class="field">
+      <span aria-hidden="true">›</span>
+      <span class="sr-only">Message</span>
+      <input id="input" autocomplete="off" enterkeyhint="send" maxlength="1000" placeholder="Find a stranger to start" disabled>
+    </label>
+    <button class="next" id="next" type="button" hidden>New stranger</button>
+  </form>
+</main>
+
+<footer class="foot">
+  <span class="keys"><kbd>Enter</kbd> sends. <kbd>Esc</kbd> twice finds someone new. </span>Be kind. Prefer the terminal? <a href="./">Install ghost duck</a>.
+</footer>
+
+<script src="ghost.js"></script>
+<script>
+(() => {
+  const G = window.GhostDuck;
+  const $ = (id) => document.getElementById(id);
+
+  const LINGER = 90000;     // ms a message stays, like the terminal default
+  const TYPING_IDLE = 2000; // stop "typing" after this long without a key
+  const SKIP_CONFIRM = 3000;
+  const COLORS = { you: "#5fafff", stranger: "#ff6b6b", text: "#e8e8f5", gone: "#3a3666" };
+  const REGIONS = [
+    ["any", "Anywhere"], ["eu", "Europe"], ["na", "North America"], ["sa", "South America"],
+    ["asia", "Asia"], ["africa", "Africa"], ["oceania", "Oceania"],
+  ];
+  const regionName = (code) => (REGIONS.find(([c]) => c === code) || [code, code])[1];
+
+  // The relay. ?server=ws://localhost:7777/ws points at another one.
+  const SERVER = (() => {
+    const s = new URLSearchParams(location.search).get("server");
+    return s && /^wss?:\/\//.test(s) ? s : "wss://ghost-duck.fly.dev/ws";
+  })();
+
+  const start = $("start"), waiting = $("waiting"), log = $("log");
+  const status = $("status"), input = $("input"), next = $("next");
+  const online = $("online"), caption = $("caption"), go = $("go"), select = $("region");
+
+  for (const [code, name] of REGIONS) select.add(new Option(name, code));
+  select.value = localStorage.getItem("ghostduck.region") || "any";
+
+  const floater = new G.Floater({
+    box: $("float"), group: $("group"), art: $("ghost"), bubble: $("bubble"),
+    still: matchMedia("(prefers-reduced-motion: reduce)").matches,
+  });
+
+  // state: start | connecting | waiting | chatting | idle (stranger left) | offline
+  let ws = null, state = "start", region = select.value;
+  let lines = [], lineId = 0, frame = 0;
+  let typingSent = false, lastKey = 0, strangerTyping = false;
+  let confirmUntil = 0, note = "";
+
+  function show() {
+    start.hidden = !(state === "start" || state === "connecting" || state === "offline");
+    waiting.hidden = state !== "waiting";
+    log.hidden = !(state === "chatting" || state === "idle");
+    go.disabled = state === "connecting";
+    go.textContent = state === "connecting" ? "Connecting…" : state === "offline" ? "Reconnect" : "Find a stranger";
+    input.disabled = state !== "chatting";
+    input.placeholder = {
+      chatting: "Type a message…",
+      waiting: "Waiting for a stranger…",
+      idle: "Press Esc to find someone new",
+    }[state] || "Find a stranger to start";
+    next.hidden = !(state === "chatting" || state === "idle");
+    next.textContent = state === "idle" ? "Find someone new" : confirmUntil > Date.now() ? "Leave this chat?" : "New stranger";
+    next.classList.toggle("confirm", state === "idle" || confirmUntil > Date.now());
+    if (state === "chatting") input.focus();
+    drawStatus();
+  }
+
+  function drawStatus() {
+    let text = note, warn = !!note;
+    if (!text && state === "chatting" && confirmUntil > Date.now()) text = "Press Esc again, or the button, to leave this chat.";
+    else if (!text && state === "chatting" && strangerTyping) text = "Stranger is typing…";
+    status.textContent = text;
+    status.classList.toggle("warn", warn);
+  }
+
+  function send(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
+
+  function connect() {
+    region = select.value;
+    localStorage.setItem("ghostduck.region", region);
+    state = "connecting";
+    show();
+    ws = new WebSocket(SERVER);
+    ws.onopen = () => find();
+    ws.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      receive(m);
+    };
+    ws.onclose = () => {
+      ws = null;
+      online.textContent = "";
+      state = "offline";
+      $("start-title").textContent = "Lost the connection";
+      $("start-text").textContent = "The relay went away. Your chat is gone too. Reconnect to find a new stranger.";
+      show();
+    };
+  }
+
+  function find() {
+    confirmUntil = 0;
+    strangerTyping = false;
+    typingSent = false;
+    note = "";
+    send({ type: "find", region });
+    state = "waiting";
+    show();
+  }
+
+  function receive(m) {
+    switch (m.type) {
+      case "waiting":
+        state = "waiting";
+        break;
+      case "matched": {
+        state = "chatting";
+        clearLines();
+        const from = m.region && m.region !== "any" ? " from " + regionName(m.region) : "";
+        addLine("sys", `You're now chatting with a random stranger${from}. Say hi! Messages vanish after 90s.`);
+        break;
+      }
+      case "msg":
+        strangerTyping = false;
+        addLine("stranger", clean(m.text || ""));
+        break;
+      case "typing":
+        strangerTyping = !!m.on;
+        break;
+      case "left":
+        if (state === "chatting") {
+          state = "idle";
+          strangerTyping = false;
+          confirmUntil = 0;
+          addLine("sys", "Stranger has disconnected. Press Esc to find someone new.");
+        }
+        break;
+      case "online": {
+        const n = m.count || 0, here = m.here || 0;
+        online.textContent = `${n} online` + (region !== "any" ? `, ${here} in ${regionName(region)}` : "");
+        break;
+      }
+      case "error":
+        addLine("warn", m.text || "The relay rejected that.");
+        break;
+    }
+    show();
+  }
+
+  // clean drops control characters, like the terminal client does.
+  const clean = (s) => s.replace(/[\r\n\t]/g, " ").replace(/\p{Cc}/gu, "").trim();
+
+  function clearLines() {
+    lines = [];
+    log.replaceChildren();
+  }
+
+  // Each chat line keeps its words in a hidden span for screen readers and
+  // draws a fading copy that dissolves as it ages.
+  function addLine(who, text) {
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const p = document.createElement("p");
+    const line = { who, text, born: performance.now(), id: ++lineId, p };
+    if (who === "sys" || who === "warn") {
+      p.className = who === "sys" ? "sys" : "sys warn";
+      p.textContent = text;
+    } else {
+      const label = who === "you" ? "You: " : "Stranger: ";
+      const sr = document.createElement("span");
+      sr.className = "sr-only";
+      sr.textContent = label + text;
+      line.label = document.createElement("b");
+      line.label.textContent = label;
+      line.body = document.createElement("span");
+      line.body.textContent = text;
+      const shown = document.createElement("span");
+      shown.setAttribute("aria-hidden", "true");
+      shown.append(line.label, line.body);
+      p.append(sr, shown);
+      paint(line, performance.now());
+    }
+    lines.push(line);
+    log.append(p);
+    if (nearBottom || who === "you") log.scrollTop = log.scrollHeight;
+  }
+
+  function paint(line, now) {
+    const { fade, text } = G.age(line.id, line.text, (now - line.born) / LINGER);
+    line.label.style.color = G.lerp(COLORS[line.who], COLORS.gone, fade);
+    line.p.style.color = G.lerp(COLORS.text, COLORS.gone, fade);
+    if (line.body.textContent !== text) line.body.textContent = text;
+  }
+
+  function tick() {
+    const now = performance.now();
+    if (state === "waiting") {
+      floater.step(frame);
+      caption.textContent = "Looking for a stranger" + (region !== "any" ? " in " + regionName(region) : "") +
+        ".".repeat(Math.floor(frame / 4) % 4).padEnd(3, " ");
+    }
+    lines = lines.filter((l) => {
+      if (l.who === "sys" || l.who === "warn") return true;
+      if (now - l.born >= LINGER) { l.p.remove(); return false; }
+      paint(l, now);
+      return true;
+    });
+    if (typingSent && Date.now() - lastKey > TYPING_IDLE) {
+      typingSent = false;
+      send({ type: "typing", on: false });
+    }
+    if (confirmUntil && confirmUntil < Date.now()) { confirmUntil = 0; show(); }
+    frame++;
+  }
+
+  // Leaving takes two presses, so a stray Esc doesn't end a good chat.
+  function leave() {
+    if (state === "idle") return find();
+    if (state !== "chatting") return;
+    if (confirmUntil > Date.now()) return find();
+    confirmUntil = Date.now() + SKIP_CONFIRM;
+    show();
+  }
+
+  $("pick").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (state === "start" || state === "offline") connect();
+  });
+
+  $("send").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = clean(input.value);
+    if (!text || state !== "chatting") return;
+    send({ type: "msg", text });
+    addLine("you", text);
+    input.value = "";
+    typingSent = false;
+  });
+
+  input.addEventListener("input", () => {
+    lastKey = Date.now();
+    confirmUntil = 0;
+    note = "";
+    if (!typingSent && input.value.trim()) {
+      typingSent = true;
+      send({ type: "typing", on: true });
+    }
+    drawStatus();
+  });
+
+  next.addEventListener("click", leave);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); leave(); }
+  });
+
+  show();
+  setInterval(tick, G.FRAME);
+})();
+</script>
+</body>
+</html>
