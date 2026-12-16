@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -27,6 +28,7 @@ import (
 )
 
 var (
+	// version is set by release builds with -ldflags "-X main.version=...".
 	version = "dev"
 	// defaultServer is the public relay. Override with --server or GHOSTDUCK_SERVER.
 	defaultServer = "wss://ghost-duck.fly.dev/ws"
@@ -59,7 +61,8 @@ func main() {
 	case "serve":
 		err = serve(args)
 	case "version":
-		fmt.Println("ghost-duck", version)
+		info, _ := debug.ReadBuildInfo()
+		fmt.Println("ghost-duck", buildVersion(version, info))
 	case "help":
 		fmt.Print(usage)
 	default:
@@ -183,4 +186,37 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// buildVersion picks the best version string: the one a release build
+// stamped in, else the module version "go install pkg@v1.2.3" records,
+// else the commit a local build came from.
+func buildVersion(stamped string, info *debug.BuildInfo) string {
+	if stamped != "dev" && stamped != "" {
+		return stamped
+	}
+	if info == nil {
+		return "dev"
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	var rev, dirty string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			if s.Value == "true" {
+				dirty = "-dirty"
+			}
+		}
+	}
+	if len(rev) > 7 {
+		rev = rev[:7]
+	}
+	if rev == "" {
+		return "dev"
+	}
+	return "dev (" + rev + dirty + ")"
 }
