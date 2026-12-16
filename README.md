@@ -50,3 +50,7 @@ The public relay runs on Fly.io from `fly.toml`: one machine in `lhr` that stops
 ```sh
 go test -race ./...
 ```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
