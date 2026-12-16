@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/drfarr/ghost-duck/internal/proto"
 )
@@ -239,5 +240,29 @@ func TestWaitingViewFitsWidth(t *testing.T) {
 				t.Fatalf("frame %d: line %d cells wide, screen is %d", i, w, m.width)
 			}
 		}
+	}
+}
+
+func TestWrappedLinesKeepTheirStyle(t *testing.T) {
+	got := styleWrapped("Stranger has disconnected. Press Esc to find someone new.", 30, "",
+		lipgloss.Style{}, lipgloss.NewStyle().Bold(true))
+	lines := strings.Split(got, "\n")
+	if len(lines) < 2 {
+		t.Fatalf("expected wrapping at width 30, got %q", got)
+	}
+	for i, l := range lines {
+		if w := lipgloss.Width(l); w > 30 {
+			t.Errorf("line %d is %d cells wide", i, w)
+		}
+	}
+
+	got = styleWrapped("a fairly long message that has to wrap", 20, "Stranger: ",
+		lipgloss.NewStyle().Bold(true), lipgloss.NewStyle())
+	lines = strings.Split(got, "\n")
+	if !strings.HasPrefix(ansi.Strip(lines[0]), "Stranger: ") {
+		t.Errorf("label missing from first line: %q", lines[0])
+	}
+	if len(lines) < 2 {
+		t.Fatal("expected the message to wrap")
 	}
 }

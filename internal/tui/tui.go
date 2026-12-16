@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
@@ -367,7 +368,6 @@ func (m *Model) refresh() {
 	if !m.ready {
 		return
 	}
-	wrap := lipgloss.NewStyle().Width(m.width)
 	now := m.now()
 	var b strings.Builder
 	for i, l := range m.lines {
@@ -375,23 +375,40 @@ func (m *Model) refresh() {
 			b.WriteByte('\n')
 		}
 		if l.who == sys {
-			b.WriteString(wrap.Render(sysStyle.Render(l.text)))
+			b.WriteString(styleWrapped(l.text, m.width, "", lipgloss.Style{}, sysStyle))
 			continue
 		}
 		label, labelHex := "You: ", youHex
 		if l.who == stranger {
 			label, labelHex = "Stranger: ", strangerHex
 		}
-		b.WriteString(wrap.Render(m.ghost(l, now, label, labelHex)))
+		labelStyle, textStyle, text := m.ghost(l, now, labelHex)
+		b.WriteString(styleWrapped(text, m.width, label, labelStyle, textStyle))
 	}
 	m.vp.SetContent(b.String())
 	m.vp.GotoBottom()
 }
 
-// ghost renders a chat line at its current age: solid, fading, or dissolving.
-func (m *Model) ghost(l line, now time.Time, label, labelHex string) string {
+// styleWrapped wraps label+text to width as plain text first, then styles
+// each line, so continuation lines keep their colour.
+func styleWrapped(text string, width int, label string, labelStyle, textStyle lipgloss.Style) string {
+	lines := strings.Split(ansi.Wrap(label+text, max(width, 1), ""), "\n")
+	for i, ln := range lines {
+		if i == 0 && label != "" && strings.HasPrefix(ln, label) {
+			lines[i] = labelStyle.Render(label) + textStyle.Render(ln[len(label):])
+			continue
+		}
+		lines[i] = textStyle.Render(ln)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ghost returns the styles and text for a chat line at its current age:
+// solid, fading, or dissolving.
+func (m *Model) ghost(l line, now time.Time, labelHex string) (labelStyle, textStyle lipgloss.Style, text string) {
+	labelStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(labelHex))
 	if m.cfg.Linger <= 0 {
-		return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(labelHex)).Render(label) + l.text
+		return labelStyle, lipgloss.NewStyle(), l.text
 	}
 	life := float64(now.Sub(l.born)) / float64(m.cfg.Linger)
 	fade := clamp01((life - fadeFrom) / (dissolveFrom - fadeFrom))
@@ -402,14 +419,14 @@ func (m *Model) ghost(l line, now time.Time, label, labelHex string) string {
 		return c.Light
 	}
 	to := pick(textTo)
-	labelStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(lerpHex(labelHex, to, fade)))
-	textStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(lerpHex(pick(textFrom), to, fade)))
+	labelStyle = labelStyle.Foreground(lipgloss.Color(lerpHex(labelHex, to, fade)))
+	textStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(lerpHex(pick(textFrom), to, fade)))
 
-	text := l.text
+	text = l.text
 	if life > dissolveFrom {
 		text = dissolve(l.id, text, (life-dissolveFrom)/(1-dissolveFrom))
 	}
-	return labelStyle.Render(label) + textStyle.Render(text)
+	return labelStyle, textStyle, text
 }
 
 // dissolve blanks out a growing, stable subset of characters (p from 0 to 1),
