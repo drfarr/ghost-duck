@@ -9,6 +9,8 @@ go install github.com/drfarr/ghost-duck@latest
 ghost-duck chat --region eu
 ```
 
+![Two strangers matched in Europe chat while their messages fade away, then one skips and the duck goes back to quacking](docs/demo.gif)
+
 ## Commands
 
 | Command | What it does |
