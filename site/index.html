@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ghost duck: anonymous chat with a stranger, in your terminal</title>
+<meta name="description" content="Anonymous, text-only chat with a random stranger, in your terminal. Messages are relayed, never stored, and fade away on screen.">
+<meta property="og:title" content="ghost duck">
+<meta property="og:description" content="Anonymous chat with a random stranger, in your terminal. Messages fade away.">
+<meta name="theme-color" content="#1e1b3b">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👻</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Recursive:slnt,wght,CASL,MONO@-15..0,300..1000,0..1,0..1&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --dusk: #1e1b3b;
+    --panel: #262247;
+    --edge: #403b6e;
+    --ghost: #d4d4f5;
+    --mist: #9d9ac4;
+    --duck: #f6a434;
+    --you: #5fafff;
+    --stranger: #ff6b6b;
+    --casual: "CASL" 1, "MONO" 0;
+    --mono: "CASL" 0, "MONO" 1;
+    --art: Menlo, "DejaVu Sans Mono", Consolas, ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html { background: var(--dusk); color: var(--ghost); }
+
+  body {
+    margin: 0;
+    font-family: "Recursive", system-ui, sans-serif;
+    font-variation-settings: "CASL" 0.5, "MONO" 0;
+    font-size: 1.125rem;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--ghost); text-decoration-color: var(--duck); text-underline-offset: 0.2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--duck); }
+  :focus-visible { outline: 2px solid var(--duck); outline-offset: 3px; border-radius: 4px; }
+
+  code, pre, kbd { font-family: "Recursive", ui-monospace, monospace; font-variation-settings: var(--mono); }
+
+  .wrap { width: min(72rem, 100% - 3rem); margin-inline: auto; }
+
+  /* Hero: intro on the left, the live waiting screen on the right. */
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: clamp(2rem, 5vw, 4.5rem);
+    align-items: center;
+    padding-block: clamp(3rem, 9vw, 7rem) clamp(3rem, 7vw, 5rem);
+  }
+
+  h1 {
+    margin: 0 0 1.25rem;
+    font-size: clamp(3.75rem, 9vw, 6.75rem);
+    line-height: 0.9;
+    letter-spacing: -0.02em;
+    font-weight: 950;
+    font-variation-settings: var(--casual), "slnt" 0;
+    color: var(--ghost);
+  }
+
+  .lead { margin: 0 0 2rem; font-size: 1.375rem; line-height: 1.45; max-width: 30ch; color: var(--ghost); }
+  .lead span { color: var(--mist); }
+
+  .install {
+    position: relative;
+    margin: 0 0 1rem;
+    padding: 1rem 1.25rem;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    font-size: 0.875rem;
+    line-height: 1.8;
+    overflow-x: auto;
+    scrollbar-color: var(--edge) transparent;
+  }
+  .install .p { color: var(--mist); user-select: none; }
+
+  .copy {
+    position: absolute; bottom: 0.85rem; right: 0.75rem;
+    font: inherit; font-size: 0.85rem;
+    font-variation-settings: var(--casual);
+    padding: 0.3rem 0.8rem;
+    color: var(--dusk); background: var(--duck);
+    border: 0; border-radius: 999px; cursor: pointer;
+  }
+  .copy:hover { background: #ffbd5c; }
+
+  .alt { margin: 0; color: var(--mist); font-size: 1rem; }
+
+  /* The live waiting screen, drawn like the TUI. */
+  figure { margin: 0; }
+  .tui {
+    position: relative;
+    display: flex; flex-direction: column;
+    height: 26rem;
+    padding: 0.9rem 1.1rem 1rem;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 14px;
+    font-family: var(--art);
+    font-size: 0.9rem;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .tui-head { display: flex; justify-content: space-between; }
+  .tui-head b { color: var(--duck); }
+  .tui-head span { color: var(--mist); }
+
+  .screen { position: relative; flex: 1; margin-top: 0.75rem; overflow: hidden; }
+
+  .chat { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.35rem; }
+  .chat p { margin: 0; white-space: pre-wrap; }
+  .chat .sys { color: var(--mist); font-style: italic; }
+  .chat b { font-weight: 700; }
+
+  .waiting { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; }
+  .float { position: relative; height: 8.5em; }
+  .ghost-group { position: absolute; top: 0; left: 0; display: flex; align-items: flex-start; gap: 0.5ch; will-change: transform; }
+  .ghost-group.left { flex-direction: row-reverse; }
+  .ghost-art { margin: 0; color: var(--ghost); font: inherit; line-height: 1.15; }
+  .bubble {
+    margin-top: 2.6em;
+    padding: 0.15em 1.1em;
+    color: var(--duck); font-weight: 700;
+    border: 1px solid var(--duck); border-radius: 8px;
+    white-space: nowrap;
+    visibility: hidden;
+  }
+  .bubble.on { visibility: visible; }
+  .caption { margin: 1.5rem 0 0; text-align: center; color: var(--mist); }
+
+  .status { height: 1.35em; margin: 0.4rem 0 0.3rem; color: var(--mist); }
+  .input { padding: 0.35rem 0.8rem; border: 1px solid var(--edge); border-radius: 8px; color: var(--mist); }
+  .input i { font-style: normal; color: var(--ghost); }
+
+  figcaption { margin-top: 0.75rem; font-size: 0.9rem; color: var(--mist); }
+
+  /* Below the fold: quiet, left-aligned reading column. */
+  main { padding-bottom: 4rem; }
+  section { max-width: 44rem; padding-block: 2.5rem; border-top: 1px solid var(--edge); }
+
+  h2 {
+    margin: 0 0 1.25rem;
+    font-size: 1.75rem; line-height: 1.2;
+    font-weight: 800;
+    font-variation-settings: var(--casual);
+  }
+
+  dl { margin: 0; display: grid; grid-template-columns: 13rem 1fr; gap: 1rem 2rem; }
+  dt { font-weight: 750; font-variation-settings: var(--casual); }
+  dd { margin: 0; color: var(--mist); }
+  dd code { color: var(--ghost); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; vertical-align: top; padding: 0.6rem 1.5rem 0.6rem 0; border-bottom: 1px solid var(--edge); }
+  th { font-weight: 750; font-variation-settings: var(--casual); color: var(--mist); }
+  td:first-child { white-space: nowrap; }
+  td:last-child { color: var(--mist); }
+
+  kbd {
+    padding: 0.05em 0.45em;
+    border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: 6px;
+    font-size: 0.9em; color: var(--ghost);
+  }
+  .keys p { margin: 0 0 0.6rem; color: var(--mist); }
+
+  pre.block {
+    margin: 1rem 0 0;
+    padding: 1rem 1.25rem;
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 12px;
+    font-size: 0.95rem; overflow-x: auto;
+  }
+  pre.block .c { color: var(--mist); }
+  section > p { color: var(--mist); margin: 0 0 1rem; }
+  section > p code { color: var(--ghost); }
+
+  footer { padding-block: 2rem 3rem; color: var(--mist); font-size: 0.95rem; border-top: 1px solid var(--edge); }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: minmax(0, 1fr); }
+    .install { padding-bottom: 3.4rem; }
+    thead { display: none; }
+    tr, td { display: block; }
+    td { border: 0; padding: 0; }
+    tr { padding: 0.75rem 0; border-bottom: 1px solid var(--edge); }
+    td:last-child { margin-top: 0.2rem; }
+    .tui { height: 24rem; font-size: 0.8rem; }
+    dl { grid-template-columns: 1fr; gap: 0.25rem; }
+    dd { margin-bottom: 1rem; }
+  }
+</style>
+</head>
+<body>
+
+<header class="wrap hero">
+  <div>
+    <h1>ghost duck</h1>
+    <p class="lead">Anonymous chat with a random stranger, in your terminal. <span>Messages are relayed, never stored, and fade away on screen.</span></p>
+    <pre class="install" id="install"><span class="p">$ </span>go install github.com/drfarr/ghost-duck@latest
+<span class="p">$ </span>ghost-duck chat --region eu<button class="copy" type="button" data-copy="go install github.com/drfarr/ghost-duck@latest&#10;ghost-duck chat --region eu">Copy</button></pre>
+    <p class="alt">No Go? <a href="https://github.com/drfarr/ghost-duck/releases/latest">Download a binary</a> for macOS, Linux or Windows.</p>
+  </div>
+
+  <figure>
+    <div class="tui" aria-hidden="true">
+      <div class="tui-head"><b>ghost duck</b><span>Europe</span></div>
+      <div class="screen">
+        <div class="waiting" id="waiting">
+          <div class="float" id="float">
+            <div class="ghost-group" id="group">
+              <pre class="ghost-art" id="ghost">  ╭────╮  
+ ╭╯    ╰╮ 
+ │  ◕ ◕ │ 
+ │   ◡  │ 
+ │      │ 
+ ╰╯╰╯╰╯╰╯ </pre>
+              <span class="bubble" id="bubble">quack!</span>
+            </div>
+          </div>
+          <p class="caption" id="caption">Looking for a stranger in Europe</p>
+        </div>
+        <div class="chat" id="chat" hidden></div>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="input"><i>›</i> Type a message…</div>
+    </div>
+    <figcaption>The waiting screen, then a chat, sped up. Each message fades and dissolves after its time is up.</figcaption>
+  </figure>
+</header>
+
+<main class="wrap">
+  <section>
+    <h2>What it's like</h2>
+    <dl>
+      <dt>Nobody keeps your words</dt>
+      <dd>The relay passes each message to the other person and forgets it. Nothing is stored or logged, and there are no accounts.</dd>
+      <dt>Messages fade</dt>
+      <dd>Each message stays for 90 seconds, then fades and dissolves. Change it with <code>--linger 30s</code>, or keep messages with <code>--linger 0</code>.</dd>
+      <dt>Meet people nearby</dt>
+      <dd>Pick a region to only meet people who picked the same one: <code>eu</code>, <code>na</code>, <code>sa</code>, <code>asia</code>, <code>africa</code> or <code>oceania</code>. Leave it as <code>any</code> to meet everyone.</dd>
+      <dt>Run your own relay</dt>
+      <dd><code>ghost-duck serve</code> starts one, or use the Docker image. Point clients at it with <code>--server</code>.</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>Commands</h2>
+    <table>
+      <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>ghost-duck chat</code></td><td>Find a stranger and chat. The default command.</td></tr>
+        <tr><td><code>ghost-duck regions</code></td><td>List regions with live counts of who's online and waiting.</td></tr>
+        <tr><td><code>ghost-duck serve</code></td><td>Run your own relay.</td></tr>
+        <tr><td><code>ghost-duck version</code></td><td>Print the version.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="keys">
+    <h2>Keys</h2>
+    <p><kbd>Enter</kbd> sends a message.</p>
+    <p><kbd>Esc</kbd> twice leaves the chat and finds someone new. After the stranger has left, once is enough.</p>
+    <p><kbd>Ctrl</kbd> + <kbd>C</kbd> quits.</p>
+  </section>
+
+  <section>
+    <h2>Run a relay</h2>
+    <p>The relay pairs people in the order they arrive and keeps everything in memory. It listens on <code>:7777</code> by default.</p>
+    <pre class="block">ghost-duck serve
+<span class="c"># or</span>
+docker build -t ghost-duck . && docker run -p 7777:7777 ghost-duck</pre>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Open source under the MIT licence. <a href="https://github.com/drfarr/ghost-duck">Source on GitHub</a>.</p>
+</footer>
+
+<script>
+(() => {
+  // Copy the install commands.
+  for (const btn of document.querySelectorAll(".copy")) {
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy);
+        btn.textContent = "Copied";
+      } catch {
+        btn.textContent = "Select and copy";
+      }
+      setTimeout(() => (btn.textContent = "Copy"), 1800);
+    });
+  }
+
+  // The live waiting screen. It follows the TUI: the ghost floats and
+  // quacks while waiting; in a chat, messages stay solid for half their
+  // life, fade, then dissolve over the last 15%.
+  const $ = (id) => document.getElementById(id);
+  const waiting = $("waiting"), chat = $("chat"), status = $("status");
+  const floatBox = $("float"), group = $("group"), ghostEl = $("ghost");
+  const bubble = $("bubble"), caption = $("caption");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const FRAME = 120, LINGER = 9000, FADE_FROM = 0.5, DISSOLVE_FROM = 0.85;
+  const QUACK_EVERY = 24, QUACK_FOR = 10, BLINK_EVERY = 40, BLINK_FOR = 2;
+  const COLORS = { you: "#5fafff", stranger: "#ff6b6b", text: "#e8e8f5", gone: "#3a3666" };
+
+  function ghost(left, frame, quacking) {
+    let eyes = left ? " ◕ ◕  " : "  ◕ ◕ ";
+    let mouth = left ? "  ◡   " : "   ◡  ";
+    if (frame % BLINK_EVERY >= BLINK_EVERY - BLINK_FOR) eyes = eyes.replaceAll("◕", "-");
+    if (quacking) mouth = mouth.replace("◡", "o");
+    const hem = Math.floor(frame / 2) % 2 ? "╰╮╭╯╰╮╭╯" : "╰╯╰╯╰╯╰╯";
+    return ["  ╭────╮  ", " ╭╯    ╰╮ ", " │" + eyes + "│ ", " │" + mouth + "│ ", " │      │ ", " " + hem + " "].join("\n");
+  }
+
+  function fnv(s) {
+    let h = 0x811c9dc5;
+    for (const ch of new TextEncoder().encode(s)) { h ^= ch; h = Math.imul(h, 0x01000193) >>> 0; }
+    return h;
+  }
+
+  function dissolve(id, s, p) {
+    return [...s].map((c, i) => {
+      if (c === " ") return c;
+      const v = (fnv(id + ":" + i) % 1000) / 1000;
+      return v < p ? " " : v < p + 0.12 ? "·" : c;
+    }).join("");
+  }
+
+  function lerp(a, b, t) {
+    const pa = a.match(/\w\w/g).map((x) => parseInt(x, 16));
+    const pb = b.match(/\w\w/g).map((x) => parseInt(x, 16));
+    return "#" + pa.map((x, i) => Math.round(x + (pb[i] - x) * t).toString(16).padStart(2, "0")).join("");
+  }
+
+  const clamp01 = (x) => Math.min(1, Math.max(0, x));
+
+  // One loop of the story: wait, meet someone, chat, they leave.
+  const script = [
+    [700, "sys", "You're now chatting with a random stranger from Europe. Say hi! Messages vanish after 90s."],
+    [1900, "stranger", "hey! where are you?"],
+    [3600, "you", "lisbon. it's pouring"],
+    [5600, "stranger", "same in leeds, the ducks love it"],
+    [7600, "you", "quack"],
+    [9400, "stranger", "this is already fading isn't it"],
+    [11800, "you", "that's the idea"],
+    [15000, "sys", "Stranger has disconnected. Press Esc to find someone new."],
+  ];
+  const WAIT_FOR = 6200, CHAT_FOR = 19000;
+
+  let frame = 0, x = 0, dir = 1, lines = [], nextLine = 0, phase = "waiting", phaseStart = 0, id = 0;
+
+  function startWaiting(now) {
+    phase = "waiting"; phaseStart = now; lines = []; nextLine = 0;
+    chat.hidden = true; waiting.hidden = false; status.textContent = "";
+  }
+
+  function startChat(now) {
+    phase = "chat"; phaseStart = now;
+    chat.hidden = false; waiting.hidden = true; chat.replaceChildren();
+  }
+
+  function drawWaiting() {
+    const quacking = frame % QUACK_EVERY < QUACK_FOR;
+    const maxX = Math.max(floatBox.clientWidth - group.offsetWidth, 0);
+    if (!quacking && !reduce) {
+      x += dir * 6;
+      if (x >= maxX) { x = maxX; dir = -1; }
+      if (x <= 0) { x = 0; dir = 1; }
+    }
+    x = Math.min(x, maxX);
+    const left = dir < 0;
+    const bob = !reduce && !quacking && Math.floor(frame / 2) % 2 === 0 ? -0.6 : 0;
+    ghostEl.textContent = ghost(left, frame, quacking);
+    group.classList.toggle("left", left);
+    group.style.transform = `translate(${x}px, ${bob}em)`;
+    bubble.classList.toggle("on", quacking);
+    bubble.textContent = ["quack!", "quack quack", "QUACK!", "quack?"][Math.floor(frame / QUACK_EVERY) % 4];
+    caption.textContent = "Looking for a stranger in Europe" + ".".repeat(Math.floor(frame / 4) % 4).padEnd(3, " ");
+  }
+
+  function drawChat(now) {
+    const t = now - phaseStart;
+    while (nextLine < script.length && script[nextLine][0] <= t) {
+      const [, who, text] = script[nextLine++];
+      lines.push({ who, text, born: now, id: ++id });
+    }
+    const upcoming = script[nextLine];
+    const typing = upcoming && upcoming[1] === "stranger" && upcoming[0] - t < 1300;
+    status.textContent = typing ? "Stranger is typing…" : "";
+
+    chat.replaceChildren(...lines.map((l) => {
+      const p = document.createElement("p");
+      if (l.who === "sys") { p.className = "sys"; p.textContent = l.text; return p; }
+      const life = (now - l.born) / LINGER;
+      const fade = clamp01((life - FADE_FROM) / (DISSOLVE_FROM - FADE_FROM));
+      const text = life > DISSOLVE_FROM ? dissolve(l.id, l.text, (life - DISSOLVE_FROM) / (1 - DISSOLVE_FROM)) : l.text;
+      const b = document.createElement("b");
+      b.textContent = l.who === "you" ? "You: " : "Stranger: ";
+      b.style.color = lerp(COLORS[l.who], COLORS.gone, fade);
+      p.append(b, text);
+      p.style.color = lerp(COLORS.text, COLORS.gone, fade);
+      return p;
+    }));
+    lines = lines.filter((l) => l.who === "sys" || now - l.born < LINGER);
+  }
+
+  function tick() {
+    const now = performance.now();
+    if (phase === "waiting") {
+      drawWaiting();
+      if (now - phaseStart > WAIT_FOR) startChat(now);
+    } else {
+      drawChat(now);
+      if (now - phaseStart > CHAT_FOR) startWaiting(now);
+    }
+    frame++;
+  }
+
+  if (reduce) {
+    // A still frame of a chat, with messages at different ages.
+    startChat(0);
+    const now = 100000;
+    lines = [
+      { who: "sys", text: script[0][2], born: now, id: 1 },
+      { who: "stranger", text: script[1][2], born: now - LINGER * 0.95, id: 2 },
+      { who: "you", text: script[2][2], born: now - LINGER * 0.75, id: 3 },
+      { who: "stranger", text: script[3][2], born: now - LINGER * 0.3, id: 4 },
+      { who: "you", text: script[4][2], born: now, id: 5 },
+    ];
+    nextLine = script.length;
+    phaseStart = now - 99999;
+    drawChat(now);
+    return;
+  }
+
+  startWaiting(performance.now());
+  tick();
+  let timer = setInterval(tick, FRAME);
+  document.addEventListener("visibilitychange", () => {
+    clearInterval(timer);
+    if (!document.hidden) timer = setInterval(tick, FRAME);
+  });
+})();
+</script>
+</body>
+</html>
