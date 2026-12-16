@@ -140,7 +140,7 @@ func TestWaitingScreenShowsDuck(t *testing.T) {
 	if !strings.Contains(v, "Looking for a stranger in Europe") {
 		t.Error("waiting caption missing")
 	}
-	if !strings.Contains(v, "( o)") && !strings.Contains(v, "(o )") {
+	if !strings.Contains(v, "╭────╮") || !strings.Contains(v, "◕ ◕") {
 		t.Error("duck not drawn on the waiting screen")
 	}
 	if !m.animating() {

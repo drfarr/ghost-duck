@@ -450,31 +450,48 @@ func dissolve(id uint32, s string, p float64) string {
 	return string(rs)
 }
 
-// The duck, facing right and left. The beak (> or <) on the second row is
-// drawn in orange; that row is where the speech bubble's tail points.
-var (
-	duckRight = []string{
-		"    __  ",
-		"___( o)>",
-		"\\ <_. ) ",
-		" `---'  ",
-	}
-	duckLeft = []string{
-		"  __    ",
-		"<(o )___",
-		" ( ._> /",
-		"  `---' ",
-	}
-	duckW = len(duckRight[0])
+// The duck is a little ghost. Its eyes look the way it is floating, its
+// mouth opens when it quacks, and the speech bubble's tail points at the
+// mouth row. The hem wiggles and the eyes blink now and then.
+const (
+	ghostRows     = 6
+	ghostMouthRow = 3
+	blinkEvery    = 40 // frames between blinks (about every 5s)
+	blinkFor      = 2
 )
 
-func duckRows(left bool) []string {
-	src, beak := duckRight, ">"
+var (
+	duckW = lipgloss.Width("  ╭────╮  ")
+
+	ghostStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#7a7a9e", Dark: "#d4d4f5"})
+)
+
+func duckRows(left bool, frame int, quacking bool) []string {
+	eyes, mouth := "  ◕ ◕ ", "   ◡  "
 	if left {
-		src, beak = duckLeft, "<"
+		eyes, mouth = " ◕ ◕  ", "  ◡   "
 	}
-	rows := append([]string(nil), src...)
-	rows[1] = strings.Replace(rows[1], beak, titleStyle.Render(beak), 1)
+	if frame%blinkEvery >= blinkEvery-blinkFor {
+		eyes = strings.ReplaceAll(eyes, "◕", "-")
+	}
+	if quacking {
+		mouth = strings.Replace(mouth, "◡", "o", 1)
+	}
+	hem := "╰╯╰╯╰╯╰╯"
+	if frame/2%2 == 1 {
+		hem = "╰╮╭╯╰╮╭╯"
+	}
+	rows := []string{
+		"  ╭────╮  ",
+		" ╭╯    ╰╮ ",
+		" │" + eyes + "│ ",
+		" │" + mouth + "│ ",
+		" │      │ ",
+		" " + hem + " ",
+	}
+	for i, r := range rows {
+		rows[i] = ghostStyle.Render(r)
+	}
 	return rows
 }
 
@@ -494,10 +511,10 @@ func (m *Model) waitingView() string {
 	caption := dimStyle.Render(fmt.Sprintf("Looking for a stranger%s%-3s", where, dots))
 	caption = lipgloss.PlaceHorizontal(m.width, lipgloss.Center, caption)
 
-	if m.width < m.groupWidth() || m.vp.Height < len(duckRight)+3 {
+	if m.width < m.groupWidth() || m.vp.Height < ghostRows+3 {
 		return lipgloss.Place(m.width, m.vp.Height, lipgloss.Left, lipgloss.Center, caption)
 	}
-	left := m.duckDir < 0 // facing left: bubble goes on the left, by the beak
+	left := m.duckDir < 0 // facing left: bubble goes on the left
 	x := min(max(m.duckX, 0), max(m.width-m.groupWidth(), 0))
 	pad := strings.Repeat(" ", x)
 	blank := strings.Repeat(" ", bubbleW)
@@ -506,12 +523,13 @@ func (m *Model) waitingView() string {
 		bubble = strings.Split(bubbleStyle.Render(m.quack()), "\n")
 	}
 
-	rows := duckRows(left)
+	rows := duckRows(left, m.frame, m.quacking())
+	top := ghostMouthRow - 1 // bubble's middle row lines up with the mouth
 	for i, r := range rows {
 		b, gap := blank, " "
-		if i < len(bubble) {
-			b = bubble[i]
-			if i == 1 && m.quacking() {
+		if j := i - top; j >= 0 && j < len(bubble) {
+			b = bubble[j]
+			if i == ghostMouthRow && m.quacking() {
 				gap = "◂"
 				if left {
 					gap = "▸"
@@ -526,7 +544,7 @@ func (m *Model) waitingView() string {
 		}
 	}
 	duck := strings.Join(rows, "\n")
-	if !m.quacking() && m.frame/2%2 == 0 { // a little waddle hop
+	if !m.quacking() && m.frame/2%2 == 0 { // a little float bob
 		duck = "\n" + duck
 	} else {
 		duck += "\n"
