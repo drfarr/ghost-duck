@@ -1,6 +1,6 @@
 # ghost duck
 
-<img src="docs/mascot.png" alt="ghost duck mascot" width="120">
+<img src="docs/mascot.svg" alt="ghost duck mascot: a little ghost" width="120">
 
 Anonymous, text-only chat with a random stranger, in your terminal. Messages are relayed, never stored, and fade away on screen.
 
@@ -11,7 +11,7 @@ ghost-duck chat --region eu
 
 No Go? Download a binary for macOS, Linux or Windows from the [latest release](https://github.com/drfarr/ghost-duck/releases/latest). No terminal? [Chat in your browser](https://drfarr.github.io/ghost-duck/chat.html): same relay, same strangers.
 
-![Two strangers matched in Europe chat while their messages fade away, then one skips and the duck goes back to quacking](docs/demo.gif)
+![Two strangers matched in Europe chat while their messages fade away, then one skips and the ghost goes back to quacking](docs/demo.gif)
 
 ## Commands
 
